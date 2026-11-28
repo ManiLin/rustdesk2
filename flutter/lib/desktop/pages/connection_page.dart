@@ -232,12 +232,13 @@ class ConnectionPage extends StatefulWidget {
 /// State for the connection page.
 class _ConnectionPageState extends State<ConnectionPage>
     with SingleTickerProviderStateMixin, WindowListener {
+  static const double _quickConnectHeight = 40;
+
   /// Controller for the id input bar.
   final _idController = IDTextEditingController();
 
   final RxBool _idInputFocused = false.obs;
   final FocusNode _idFocusNode = FocusNode();
-  final TextEditingController _idEditingController = TextEditingController();
 
   String selectedConnectionType = 'Connect';
 
@@ -258,14 +259,12 @@ class _ConnectionPageState extends State<ConnectionPage>
     if (_idController.text.isEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) async {
         final lastRemoteId = await bind.mainGetLastRemoteId();
-        if (lastRemoteId != _idController.id) {
-          setState(() {
-            _idController.id = lastRemoteId;
-          });
+        if (mounted && !_idFocusNode.hasFocus && _idController.text.isEmpty) {
+          _idController.id = lastRemoteId;
         }
       });
     }
-    Get.put<TextEditingController>(_idEditingController);
+    Get.put<TextEditingController>(_idController);
     Get.put<IDTextEditingController>(_idController);
     windowManager.addListener(this);
     ConnectionPage.requestIdFocus = () {
@@ -281,7 +280,6 @@ class _ConnectionPageState extends State<ConnectionPage>
     _allPeersLoader.clear();
     _idFocusNode.removeListener(onFocusChanged);
     _idFocusNode.dispose();
-    _idEditingController.dispose();
     if (Get.isRegistered<IDTextEditingController>()) {
       Get.delete<IDTextEditingController>();
     }
@@ -332,10 +330,6 @@ class _ConnectionPageState extends State<ConnectionPage>
         _allPeersLoader.getAllPeers();
       }
 
-      final textLength = _idEditingController.value.text.length;
-      // Select all to facilitate removing text, just following the behavior of address input of chrome.
-      _idEditingController.selection =
-          TextSelection(baseOffset: 0, extentOffset: textLength);
     }
   }
 
@@ -591,17 +585,20 @@ class _ConnectionPageState extends State<ConnectionPage>
                     }
                     return _autocompleteOpts;
                   },
+                  displayStringForOption: (peer) => formatID(peer.id),
                   focusNode: _idFocusNode,
-                  textEditingController: _idEditingController,
+                  textEditingController: _idController,
                   fieldViewBuilder: (
                     BuildContext context,
                     TextEditingController fieldTextEditingController,
                     FocusNode fieldFocusNode,
                     VoidCallback onFieldSubmitted,
                   ) {
-                    updateTextAndPreserveSelection(
-                        fieldTextEditingController, _idController.text);
-                    return Obx(() => TextField(
+                    return Obx(() {
+                      final hint = _idInputFocused.value
+                          ? null
+                          : translate('Enter Remote ID');
+                      final field = TextField(
                           autocorrect: false,
                           enableSuggestions: false,
                           keyboardType: TextInputType.visiblePassword,
@@ -615,35 +612,39 @@ class _ConnectionPageState extends State<ConnectionPage>
                           textAlignVertical: TextAlignVertical.center,
                           cursorColor:
                               Theme.of(context).textTheme.titleLarge?.color,
-                          decoration: InputDecoration(
-                              // Same 40px height as the Connect button.
-                              constraints: widget.homeLayout
-                                  ? const BoxConstraints.tightFor(height: 40)
-                                  : null,
-                              // Compact home strip: outlined filled field.
-                              filled: widget.homeLayout,
-                              counterText: '',
-                              hintText: _idInputFocused.value
-                                  ? null
-                                  : translate('Enter Remote ID'),
-                              contentPadding: EdgeInsets.symmetric(
-                                  horizontal: widget.homeLayout ? 12 : 15,
-                                  vertical: widget.homeLayout ? 9 : 11)),
+                          decoration: widget.homeLayout
+                              ? InputDecoration.collapsed(hintText: hint)
+                              : InputDecoration(
+                                  filled: false,
+                                  counterText: '',
+                                  hintText: hint,
+                                  contentPadding: const EdgeInsets.symmetric(
+                                      horizontal: 15, vertical: 11)),
                           controller: fieldTextEditingController,
                           inputFormatters: [IDTextInputFormatter()],
-                          onChanged: (v) {
-                            _idController.id = v;
-                          },
                           onSubmitted: (_) {
                             onConnect();
                           },
-                        ).workaroundFreezeLinuxMint());
+                        ).workaroundFreezeLinuxMint();
+                      if (!widget.homeLayout) return field;
+                      final theme = Theme.of(context);
+                      return Container(
+                        height: _quickConnectHeight,
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        alignment: Alignment.centerLeft,
+                        decoration: BoxDecoration(
+                          color: theme.inputDecorationTheme.fillColor,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: _idInputFocused.value
+                              ? theme.colorScheme.primary
+                              : theme.colorScheme.outline),
+                        ),
+                        child: field,
+                      );
+                    });
                   },
                   onSelected: (option) {
-                    setState(() {
-                      _idController.id = option.id;
-                      FocusScope.of(context).unfocus();
-                    });
+                    FocusScope.of(context).unfocus();
                   },
                   optionsViewBuilder: (BuildContext context,
                       AutocompleteOnSelected<Peer> onSelected,
@@ -711,7 +712,7 @@ class _ConnectionPageState extends State<ConnectionPage>
             );
     final connectButtons = Row(mainAxisAlignment: MainAxisAlignment.end, children: [
                 SizedBox(
-                  height: widget.homeLayout ? 40.0 : 28.0,
+                  height: widget.homeLayout ? _quickConnectHeight : 28.0,
                   child: ElevatedButton(
                     onPressed: () {
                       onConnect();
@@ -721,8 +722,8 @@ class _ConnectionPageState extends State<ConnectionPage>
                 ),
                 const SizedBox(width: 8),
                 Container(
-                  height: widget.homeLayout ? 40.0 : 28.0,
-                  width: widget.homeLayout ? 40.0 : 28.0,
+                  height: widget.homeLayout ? _quickConnectHeight : 28.0,
+                  width: widget.homeLayout ? _quickConnectHeight : 28.0,
                   decoration: widget.homeLayout
                       ? homeIconButtonDecoration(context, radius: 999)
                       : BoxDecoration(

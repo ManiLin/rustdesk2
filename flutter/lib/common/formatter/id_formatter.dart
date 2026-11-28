@@ -13,23 +13,35 @@ class IDTextInputFormatter extends TextInputFormatter {
   @override
   TextEditingValue formatEditUpdate(
       TextEditingValue oldValue, TextEditingValue newValue) {
-    if (newValue.text.isEmpty) {
-      return newValue.copyWith(text: '');
-    } else if (newValue.text.compareTo(oldValue.text) == 0) {
+    if (!newValue.composing.isCollapsed || newValue.text == oldValue.text) {
       return newValue;
-    } else {
-      int selectionIndexFromTheRight =
-          newValue.text.length - newValue.selection.extentOffset;
-      String newID = formatID(newValue.text);
-      return TextEditingValue(
-        text: newID,
-        selection: TextSelection.collapsed(
-          offset: newID.length - selectionIndexFromTheRight,
-        ),
-        // https://github.com/flutter/flutter/issues/78066#issuecomment-797869906
-        composing: newValue.composing,
-      );
     }
+    final formatted = formatID(newValue.text);
+    // Keep a deleted grouping space deleted so Backspace and Delete can
+    // continue across the boundary on the next keystroke.
+    if (formatted == newValue.text ||
+        (formatted == oldValue.text && newValue.text.length < formatted.length)) {
+      return newValue;
+    }
+
+    int formattedOffset(int offset) {
+      if (offset <= 0) return offset;
+      var remaining = trimID(newValue.text.substring(0, offset)).length;
+      var index = 0;
+      while (index < formatted.length && remaining > 0) {
+        if (formatted[index++] != ' ') remaining--;
+      }
+      return index;
+    }
+
+    return newValue.copyWith(
+      text: formatted,
+      selection: newValue.selection.copyWith(
+        baseOffset: formattedOffset(newValue.selection.baseOffset),
+        extentOffset: formattedOffset(newValue.selection.extentOffset),
+      ),
+      composing: TextRange.empty,
+    );
   }
 }
 

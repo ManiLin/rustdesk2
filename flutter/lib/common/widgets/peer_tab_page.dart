@@ -818,7 +818,12 @@ class _PeerSearchBarState extends State<PeerSearchBar> {
                   onChanged: (text) => peerSearchText.value = text,
                   textAlignVertical: TextAlignVertical.center,
                   style: const TextStyle(fontSize: 14),
-                  decoration: InputDecoration.collapsed(
+                  decoration: InputDecoration(
+                    constraints: const BoxConstraints.expand(),
+                    isDense: true,
+                    filled: false,
+                    border: InputBorder.none,
+                    contentPadding: EdgeInsets.zero,
                     hintText: translate('Search ID'),
                     hintStyle: TextStyle(fontSize: 14, color: theme.hintColor),
                   ),

@@ -613,7 +613,14 @@ class _ConnectionPageState extends State<ConnectionPage>
                           cursorColor:
                               Theme.of(context).textTheme.titleLarge?.color,
                           decoration: widget.homeLayout
-                              ? InputDecoration.collapsed(hintText: hint)
+                              ? InputDecoration(
+                                  constraints: const BoxConstraints.expand(),
+                                  hintText: hint,
+                                  isDense: true,
+                                  filled: false,
+                                  border: InputBorder.none,
+                                  contentPadding: EdgeInsets.zero,
+                                )
                               : InputDecoration(
                                   filled: false,
                                   counterText: '',

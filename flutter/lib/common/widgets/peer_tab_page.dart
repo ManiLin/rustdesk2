@@ -769,110 +769,69 @@ class PeerSearchBar extends StatefulWidget {
 }
 
 class _PeerSearchBarState extends State<PeerSearchBar> {
-  var drawer = false;
+  final _focusNode = FocusNode();
+  bool _expanded = peerSearchText.value.isNotEmpty;
+
+  @override
+  void dispose() {
+    _focusNode.dispose();
+    super.dispose();
+  }
+
+  void _close() {
+    peerSearchTextController.clear();
+    peerSearchText.value = '';
+    setState(() => _expanded = false);
+  }
 
   @override
   Widget build(BuildContext context) {
-    return drawer
-        ? _buildSearchBar()
-        : _hoverAction(
-            context: context,
-            toolTip: translate('Search'),
-            onTap: () {
-              setState(() {
-                drawer = true;
-              });
-            },
-            child: Icon(
-              Icons.search_rounded,
-              size: 18,
-              color: Theme.of(context).textTheme.titleLarge?.color,
-            ));
-  }
+    if (!_expanded) {
+      return _hoverAction(
+        context: context,
+        toolTip: translate('Search'),
+        onTap: () => setState(() => _expanded = true),
+        child: Icon(Icons.search_rounded,
+            size: 18, color: Theme.of(context).textTheme.titleLarge?.color),
+      );
+    }
 
-  Widget _buildSearchBar() {
-    RxBool focused = false.obs;
-    FocusNode focusNode = FocusNode();
-    focusNode.addListener(() {
-      focused.value = focusNode.hasFocus;
-      peerSearchTextController.selection = TextSelection(
-          baseOffset: 0,
-          extentOffset: peerSearchTextController.value.text.length);
-    });
+    final theme = Theme.of(context);
     return Obx(() => Container(
+          height: 34, // 18 px icon, 7 px padding and 1 px border per side.
           width: stateGlobal.isPortrait.isTrue ? 120 : 220,
-          height: 34,
           margin: const EdgeInsets.symmetric(horizontal: 3),
-          decoration: BoxDecoration(
-            color: Theme.of(context).inputDecorationTheme.fillColor ??
-                Theme.of(context).colorScheme.background,
-            borderRadius: BorderRadius.circular(999),
-            border: Border.all(
-                color: focused.value
-                    ? Theme.of(context).colorScheme.primary
-                    : (MyTheme.color(context).border ?? Colors.transparent)),
-          ),
+          decoration: homeIconButtonDecoration(context),
           child: Row(
+            mainAxisSize: MainAxisSize.min,
             children: [
+              Padding(
+                padding: const EdgeInsets.all(7),
+                child: Icon(Icons.search_rounded,
+                    size: 18, color: theme.hintColor),
+              ),
               Expanded(
-                child: Row(
-                  children: [
-                    Icon(
-                      Icons.search_rounded,
-                      color: Theme.of(context).hintColor,
-                    ).marginSymmetric(horizontal: 4),
-                    Expanded(
-                      child: TextField(
-                        autofocus: true,
-                        controller: peerSearchTextController,
-                        onChanged: (searchText) {
-                          peerSearchText.value = searchText;
-                        },
-                        focusNode: focusNode,
-                        textAlign: TextAlign.start,
-                        maxLines: 1,
-                        cursorColor: Theme.of(context)
-                            .textTheme
-                            .titleLarge
-                            ?.color
-                            ?.withOpacity(0.5),
-                        cursorHeight: 18,
-                        cursorWidth: 1,
-                        style: const TextStyle(fontSize: 14),
-                        decoration: InputDecoration(
-                          filled: false,
-                          contentPadding:
-                              const EdgeInsets.symmetric(vertical: 6),
-                          hintText:
-                              focused.value ? null : translate("Search ID"),
-                          hintStyle: TextStyle(
-                              fontSize: 14, color: Theme.of(context).hintColor),
-                          border: InputBorder.none,
-                          isDense: true,
-                        ),
-                      ).workaroundFreezeLinuxMint(),
-                    ),
-                    // Icon(Icons.close),
-                    IconButton(
-                      alignment: Alignment.centerRight,
-                      padding: const EdgeInsets.only(right: 2),
-                      onPressed: () {
-                        setState(() {
-                          peerSearchTextController.clear();
-                          peerSearchText.value = "";
-                          drawer = false;
-                        });
-                      },
-                      icon: Tooltip(
-                          message: translate('Close'),
-                          child: Icon(
-                            Icons.close,
-                            color: Theme.of(context).hintColor,
-                          )),
-                    ),
-                  ],
-                ),
-              )
+                child: TextField(
+                  autofocus: true,
+                  controller: peerSearchTextController,
+                  focusNode: _focusNode,
+                  onChanged: (text) => peerSearchText.value = text,
+                  textAlignVertical: TextAlignVertical.center,
+                  style: const TextStyle(fontSize: 14),
+                  decoration: InputDecoration.collapsed(
+                    hintText: translate('Search ID'),
+                    hintStyle: TextStyle(fontSize: 14, color: theme.hintColor),
+                  ),
+                ).workaroundFreezeLinuxMint(),
+              ),
+              IconButton(
+                tooltip: translate('Close'),
+                onPressed: _close,
+                padding: const EdgeInsets.all(7),
+                constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+                iconSize: 18,
+                icon: const Icon(Icons.close),
+              ),
             ],
           ),
         ));

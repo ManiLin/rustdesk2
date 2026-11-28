@@ -1,16 +1,14 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../common.dart';
 import '../../models/platform_model.dart';
 
-/// Peers whose wallpaper the portal does not have; not requested again
-/// until the app restarts.
-final Set<String> _missingWallpapers = {};
-
 /// Desktop wallpaper thumbnail of a peer, served by the inventory portal
 /// (`GET /api/v1/devices/{id}/wallpaper`). Shows [fallback] while loading and
 /// when there is no wallpaper.
-class PeerWallpaper extends StatelessWidget {
+class PeerWallpaper extends StatefulWidget {
   final String peerId;
   final Widget fallback;
 
@@ -19,11 +17,35 @@ class PeerWallpaper extends StatelessWidget {
       : super(key: key);
 
   @override
+  State<PeerWallpaper> createState() => _PeerWallpaperState();
+}
+
+class _PeerWallpaperState extends State<PeerWallpaper> {
+  Timer? _retryTimer;
+  int _attempt = 0;
+
+  @override
+  void didUpdateWidget(PeerWallpaper oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.peerId != widget.peerId) {
+      _retryTimer?.cancel();
+      _retryTimer = null;
+      _attempt = 0;
+    }
+  }
+
+  @override
+  void dispose() {
+    _retryTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final id = basePeerId(peerId);
+    final id = basePeerId(widget.peerId);
     final base = bind.mainGetInventoryPortalBase().trim();
-    if (id.isEmpty || base.isEmpty || _missingWallpapers.contains(id)) {
-      return fallback;
+    if (id.isEmpty || base.isEmpty) {
+      return widget.fallback;
     }
     // Refresh at most once an hour: the URL is the image cache key.
     final hour = DateTime.now().millisecondsSinceEpoch ~/ 3600000;
@@ -31,13 +53,13 @@ class PeerWallpaper extends StatelessWidget {
         '$base/api/v1/devices/${Uri.encodeComponent(id)}/wallpaper?h=$hour';
     final token = bind.mainGetInventoryPortalToken().trim();
     return Image.network(
-      url,
+      _attempt == 0 ? url : '$url&retry=$_attempt',
       headers: token.isEmpty ? null : {'Authorization': 'Bearer $token'},
       fit: BoxFit.cover,
       gaplessPlayback: true,
       filterQuality: FilterQuality.medium,
       frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
-        if (frame == null) return fallback;
+        if (frame == null) return widget.fallback;
         return Stack(
           fit: StackFit.expand,
           children: [
@@ -56,8 +78,11 @@ class PeerWallpaper extends StatelessWidget {
         );
       },
       errorBuilder: (context, error, stackTrace) {
-        _missingWallpapers.add(id);
-        return fallback;
+        _retryTimer ??= Timer(const Duration(minutes: 1), () {
+          _retryTimer = null;
+          setState(() => _attempt++);
+        });
+        return widget.fallback;
       },
     );
   }

@@ -619,7 +619,8 @@ class _ConnectionPageState extends State<ConnectionPage>
                                   isDense: true,
                                   filled: false,
                                   border: InputBorder.none,
-                                  contentPadding: EdgeInsets.zero,
+                                  // Center the visible glyphs within the compact toolbar field.
+                                  contentPadding: const EdgeInsets.only(top: 6),
                                 )
                               : InputDecoration(
                                   filled: false,

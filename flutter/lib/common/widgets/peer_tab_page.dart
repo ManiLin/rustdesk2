@@ -823,7 +823,8 @@ class _PeerSearchBarState extends State<PeerSearchBar> {
                     isDense: true,
                     filled: false,
                     border: InputBorder.none,
-                    contentPadding: EdgeInsets.zero,
+                    // Center the visible glyphs within the compact toolbar field.
+                    contentPadding: const EdgeInsets.only(top: 6),
                     hintText: translate('Search ID'),
                     hintStyle: TextStyle(fontSize: 14, color: theme.hintColor),
                   ),

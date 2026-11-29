@@ -134,6 +134,43 @@ class _PeerCardState extends State<_PeerCard>
     return peerTabShowNote(widget.tab) && peer.note.isNotEmpty;
   }
 
+  Widget _tileTitle(Peer peer, bool hasSubtitle) {
+    final title = peer.alias.isEmpty ? formatID(peer.id) : peer.alias;
+    final style = Theme.of(context).textTheme.titleSmall;
+    final titleStyle = hasSubtitle ? style : style?.copyWith(fontSize: 13, height: 1.15);
+    final suffix = RegExp(r'[0-9]+$').firstMatch(peer.alias);
+    if (suffix == null || suffix.start == 0) {
+      return Text(title,
+          style: titleStyle,
+          maxLines: hasSubtitle ? 1 : 2,
+          overflow: TextOverflow.ellipsis);
+    }
+
+    // Reserve space for the identifying digits even when the alias is clipped.
+    return Tooltip(
+      message: title,
+      excludeFromSemantics: true,
+      child: Semantics(
+        label: title,
+        excludeSemantics: true,
+        child: Row(children: [
+          Flexible(
+            child: Text(title.substring(0, suffix.start),
+                maxLines: 1, overflow: TextOverflow.ellipsis, style: titleStyle),
+          ),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 72),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(suffix.group(0)!,
+                  style: titleStyle?.copyWith(fontWeight: FontWeight.bold)),
+            ),
+          ),
+        ]),
+      ),
+    );
+  }
+
   makeChild(bool isPortrait, Peer peer) {
     final name = hideUsernameOnCard == true
         ? peer.hostname
@@ -211,20 +248,7 @@ class _PeerCardState extends State<_PeerCard>
                     children: [
                       Row(children: [
                         getOnline(isPortrait ? 4 : 8, peer.online),
-                        Expanded(
-                            // Without a second line a long name wraps onto
-                            // two lines inside the tile instead of being cut.
-                            child: Text(
-                          peer.alias.isEmpty ? formatID(peer.id) : peer.alias,
-                          maxLines: name.isNotEmpty || showNote ? 1 : 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: name.isNotEmpty || showNote
-                              ? Theme.of(context).textTheme.titleSmall
-                              : Theme.of(context)
-                                  .textTheme
-                                  .titleSmall
-                                  ?.copyWith(fontSize: 13, height: 1.15),
-                        )),
+                        Expanded(child: _tileTitle(peer, name.isNotEmpty || showNote)),
                         // Tag colours next to the name (were drawn over the
                         // thumbnail corner).
                         ..._frontN(peer.tags, 4).map((t) => Container(

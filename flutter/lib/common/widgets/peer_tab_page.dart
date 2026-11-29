@@ -197,10 +197,10 @@ class _PeerTabPageState extends State<PeerTabPage>
               Flexible(
                 child: Text(
                   model.tabTooltip(model.currentTab),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+                  maxLines: 2,
+                  softWrap: true,
                   style:
-                      const TextStyle(fontSize: 26, fontWeight: FontWeight.w700),
+                      const TextStyle(fontSize: 26, height: 1.1, fontWeight: FontWeight.w700),
                 ),
               ),
               const SizedBox(width: 10),

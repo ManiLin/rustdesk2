@@ -1316,6 +1316,9 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
       _OptionCheckBox(context, 'Deny LAN discovery', 'enable-lan-discovery',
           reverse: true, enabled: enabled),
       ...directIp(context),
+      if (isWindows)
+        _OptionCheckBox(context, 'Allow UPnP for incoming P2P connections',
+            kOptionAllowUpnpP2p, enabled: enabled),
       whitelist(),
       ...autoDisconnect(context),
       _OptionCheckBox(context, 'keep-awake-during-incoming-sessions-label',

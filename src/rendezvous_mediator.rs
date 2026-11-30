@@ -664,6 +664,21 @@ impl RendezvousMediator {
             ph.control_permissions.into_option(),
             ph.controlled_context.into_option(),
         );
+        #[cfg(windows)]
+        if !relay && ph.upnp_port == crate::upnp::TCP_OFFER_SUPPORTED && crate::upnp::enabled() {
+            match self
+                .offer_upnp(
+                    peer_addr,
+                    ph.socket_addr.clone(),
+                    server.clone(),
+                    meta.clone(),
+                )
+                .await
+            {
+                Ok(()) => return Ok(()),
+                Err(err) => log::debug!("Could not offer UPnP connection: {err}"),
+            }
+        }
         if peer_addr_v6.port() > 0 && !relay {
             socket_addr_v6 =
                 start_ipv6(peer_addr_v6, peer_addr, server.clone(), meta.clone()).await;
@@ -720,6 +735,35 @@ impl RendezvousMediator {
         let bytes = msg_out.write_to_bytes()?;
         socket.send_raw(bytes).await?;
         crate::accept_connection(server.clone(), socket, peer_addr, true, meta).await;
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    async fn offer_upnp(
+        &self,
+        peer: SocketAddr,
+        peer_addr: bytes::Bytes,
+        server: ServerPtr,
+        meta: ConnectionMeta,
+    ) -> ResultType<()> {
+        let mut socket = connect_tcp(&*self.host, 1000).await?;
+        let mapping = crate::upnp::Mapping::open(socket.local_addr()).await?;
+        let ticket = Uuid::new_v4();
+        let mut response = RelayResponse {
+            socket_addr: peer_addr,
+            uuid: ticket.to_string(),
+            version: crate::VERSION.to_owned(),
+            upnp_port: i32::from(mapping.port()),
+            ..Default::default()
+        };
+        response.set_id(Config::get_id());
+        let mut msg = Message::new();
+        msg.set_relay_response(response);
+        if let Err(err) = socket.send(&msg).await {
+            mapping.close().await;
+            return Err(err);
+        }
+        tokio::spawn(mapping.serve(peer, ticket, server, meta));
         Ok(())
     }
 

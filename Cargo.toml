@@ -1,6 +1,6 @@
 [package]
 name = "rustdesk"
-version = "1.4.9-26"
+version = "1.4.9-27"
 authors = ["rustdesk <info@rustdesk.com>"]
 edition = "2021"
 build= "build.rs"
@@ -102,6 +102,7 @@ system_shutdown = "4.0"
 qrcode-generator = "4.1"
 
 [target.'cfg(target_os = "windows")'.dependencies]
+igd-next = { version = "0.16.2", features = ["aio_tokio"] }
 winapi = { version = "0.3", features = [
     "winuser",
     "dwmapi",

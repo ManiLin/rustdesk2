@@ -51,7 +51,7 @@ use hbb_common::{
         CONNECT_TIMEOUT, READ_TIMEOUT, RELAY_PORT, RENDEZVOUS_PORT, RENDEZVOUS_SERVERS,
     },
     fs::JobType,
-    futures::future::{select_ok, FutureExt},
+    futures::future::{select_ok, BoxFuture, FutureExt},
     get_version_number, log,
     message_proto::{option_message::BoolOption, *},
     protobuf::{Message as _, MessageField},
@@ -151,6 +151,18 @@ pub(crate) struct ClientClipboardContext {
 
 /// Client of the remote desktop.
 pub struct Client;
+
+type ConnectionAttempt = (
+    (
+        Stream,
+        bool,
+        Option<Vec<u8>>,
+        Option<KcpStream>,
+        &'static str,
+    ),
+    (i32, String),
+    bool,
+);
 
 #[cfg(not(target_os = "ios"))]
 struct ClipboardState {
@@ -345,6 +357,7 @@ impl Client {
             rendezvous_server.clone(),
             servers.clone(),
             contained,
+            true,
         );
         if udp.0.is_none() {
             return fut.await;
@@ -362,6 +375,7 @@ impl Client {
             rendezvous_server,
             servers,
             contained,
+            true,
         );
         connect_futures.push(fut.boxed());
         match select_ok(connect_futures).await {
@@ -381,17 +395,8 @@ impl Client {
         mut rendezvous_server: String,
         servers: Vec<String>,
         contained: bool,
-    ) -> ResultType<(
-        (
-            Stream,
-            bool,
-            Option<Vec<u8>>,
-            Option<KcpStream>,
-            &'static str,
-        ),
-        (i32, String),
-        bool,
-    )> {
+        try_upnp: bool,
+    ) -> ResultType<ConnectionAttempt> {
         let mut start = Instant::now();
         let mut socket = connect_tcp(&*rendezvous_server, CONNECT_TIMEOUT).await;
         debug_assert!(!servers.contains(&rendezvous_server));
@@ -461,6 +466,8 @@ impl Client {
         };
         let udp_nat_port = udp.1.map(|x| *x.lock().unwrap()).unwrap_or(0);
         let punch_type = if udp_nat_port > 0 { "UDP" } else { "TCP" };
+        let offer_upnp =
+            try_upnp && !interface.is_force_relay() && !Config::is_proxy() && !use_ws();
         msg_out.set_punch_hole_request(PunchHoleRequest {
             id: peer.to_owned(),
             token: token.to_owned(),
@@ -470,6 +477,11 @@ impl Client {
             version: crate::VERSION.to_owned(),
             udp_port: udp_nat_port as _,
             force_relay: interface.is_force_relay(),
+            upnp_port: if offer_upnp {
+                crate::upnp::TCP_OFFER_SUPPORTED
+            } else {
+                0
+            },
             socket_addr_v6: ipv6.1.unwrap_or_default(),
             ..Default::default()
         });
@@ -536,6 +548,54 @@ impl Client {
                         }
                     }
                     Some(rendezvous_message::Union::RelayResponse(rr)) => {
+                        if offer_upnp && rr.relay_server.is_empty() && rr.upnp_port != 0 {
+                            let upnp_addr = AddrMangle::decode(&rr.socket_addr);
+                            let attempt = async {
+                                let rs_key = if key.is_empty() {
+                                    config::RS_PUB_KEY
+                                } else {
+                                    &key
+                                };
+                                let rs_pk = get_rs_pk(rs_key)
+                                    .context("Missing ID server key for UPnP connection")?;
+                                let (signed_id, _) = decode_id_pk(rr.pk(), &rs_pk)?;
+                                if signed_id != peer {
+                                    bail!("UPnP offer is for a different peer");
+                                }
+                                let mut conn =
+                                    crate::upnp::connect(upnp_addr, rr.upnp_port, &rr.uuid).await?;
+                                let pk =
+                                    Self::secure_connection(&peer, rr.pk().into(), &key, &mut conn)
+                                        .await?;
+                                if pk.is_none() || !conn.is_secured() {
+                                    bail!("The UPnP connection could not be authenticated");
+                                }
+                                Ok::<_, hbb_common::anyhow::Error>((conn, pk))
+                            };
+                            match tokio::time::timeout(crate::upnp::CONNECT_TIMEOUT, attempt).await
+                            {
+                                Ok(Ok((conn, pk))) => {
+                                    log::info!("Direct UPnP connection to {upnp_addr}");
+                                    return Ok((
+                                        (conn, true, pk, None, "TCP"),
+                                        (rr.feedback, rendezvous_server),
+                                        false,
+                                    ));
+                                }
+                                Ok(Err(err)) => log::debug!("UPnP connection failed: {err}"),
+                                Err(err) => log::debug!("UPnP connection timed out: {err}"),
+                            }
+                            drop(socket);
+                            return Self::retry_without_upnp(
+                                peer,
+                                key,
+                                token,
+                                conn_type,
+                                interface,
+                                rendezvous_server,
+                            )
+                            .await;
+                        }
                         log::info!(
                             "relay requested from peer, time used: {:?}, relay_server: {}",
                             start.elapsed(),
@@ -631,6 +691,30 @@ impl Client {
             (feedback, rendezvous_server),
             true,
         ))
+    }
+
+    fn retry_without_upnp(
+        peer: String,
+        key: String,
+        token: String,
+        conn_type: ConnType,
+        interface: impl Interface,
+        rendezvous_server: String,
+    ) -> BoxFuture<'static, ResultType<ConnectionAttempt>> {
+        Self::_start_inner(
+            peer,
+            key,
+            token,
+            conn_type,
+            interface,
+            (None, None),
+            None,
+            rendezvous_server,
+            Vec::new(),
+            true,
+            false,
+        )
+        .boxed()
     }
 
     /// Connect to the peer.

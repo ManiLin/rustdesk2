@@ -202,6 +202,27 @@ pub async fn create_tcp_connection(
     secure: bool,
     meta: ConnectionMeta,
 ) -> ResultType<()> {
+    create_tcp_connection_inner(server, stream, addr, secure, false, meta).await
+}
+
+#[cfg(windows)]
+pub(crate) async fn create_upnp_connection(
+    server: ServerPtr,
+    stream: Stream,
+    addr: SocketAddr,
+    meta: ConnectionMeta,
+) -> ResultType<()> {
+    create_tcp_connection_inner(server, stream, addr, true, true, meta).await
+}
+
+async fn create_tcp_connection_inner(
+    server: ServerPtr,
+    stream: Stream,
+    addr: SocketAddr,
+    secure: bool,
+    require_encryption: bool,
+    meta: ConnectionMeta,
+) -> ResultType<()> {
     let mut stream = stream;
     let id = server.write().unwrap().get_new_id();
     let (sk, pk) = Config::get_key_pair();
@@ -237,7 +258,7 @@ pub async fn create_tcp_connection(
                                 &pk.asymmetric_value,
                                 &our_sk_b,
                             )?);
-                        } else if pk.asymmetric_value.is_empty() {
+                        } else if pk.asymmetric_value.is_empty() && !require_encryption {
                             Config::set_key_confirmed(false);
                             log::info!("Force to update pk");
                         } else {
@@ -254,6 +275,10 @@ pub async fn create_tcp_connection(
                 bail!("Failed to receive public key");
             }
         }
+    }
+
+    if require_encryption && !stream.is_secured() {
+        bail!("UPnP connections require encryption");
     }
 
     #[cfg(target_os = "macos")]

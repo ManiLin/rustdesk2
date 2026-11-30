@@ -14,6 +14,7 @@ import '../../models/peer_model.dart';
 import '../../models/platform_model.dart';
 import '../../desktop/widgets/material_mod_popup_menu.dart' as mod_menu;
 import '../../desktop/widgets/popup_menu.dart';
+import 'address_book.dart' show resolvePeerTagServer;
 import 'peer_wallpaper.dart';
 import 'dart:math' as math;
 
@@ -1647,7 +1648,7 @@ void connectInPeerTab(BuildContext context, Peer peer, PeerTabIndex tab,
       }
     }
   }
-  final tagServer = tagRendezvousServer(peer.tags);
+  final tagServer = await resolvePeerTagServer(peer.tags);
   if (tagServer != null && !tagServer.hasKey) {
     showToast(translate('Public key is required for the custom server'));
     return;

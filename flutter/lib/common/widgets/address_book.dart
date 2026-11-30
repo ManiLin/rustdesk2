@@ -1061,13 +1061,24 @@ class TagServerEntry {
   final String name;
   final String host;
   final String key;
+  final List<String> defaultTags;
 
-  const TagServerEntry({this.name = '', required this.host, this.key = ''});
+  const TagServerEntry({
+    this.name = '',
+    required this.host,
+    this.key = '',
+    this.defaultTags = const [],
+  });
 
   /// Подпись для выпадающего списка: `название (host:port)` или просто адрес.
   String get label => name.isEmpty || name == host ? host : '$name ($host)';
 
-  Map<String, dynamic> toJson() => {'name': name, 'host': host, 'key': key};
+  Map<String, dynamic> toJson() => {
+        'name': name,
+        'host': host,
+        'key': key,
+        'default_tags': defaultTags,
+      };
 
   static TagServerEntry? fromJson(dynamic json) {
     if (json is! Map) return null;
@@ -1076,6 +1087,9 @@ class TagServerEntry {
     return TagServerEntry(
       name: (json['name'] ?? '').toString().trim(),
       host: host,
+      defaultTags: json['default_tags'] is List
+          ? (json['default_tags'] as List).whereType<String>().toList()
+          : const [],
       key: (json['public_key'] ?? json['key'] ?? '').toString().trim(),
     );
   }
@@ -1125,7 +1139,7 @@ Future<List<TagServerEntry>> fetchTagServers() async {
     final resp = await http.get(
       Uri.parse('$base/api/v1/servers'),
       headers: {'Authorization': 'Bearer ${_portalToken()}'},
-    );
+    ).timeout(const Duration(seconds: 3));
     if (resp.statusCode == 200) {
       final decoded = jsonDecode(utf8.decode(resp.bodyBytes));
       if (decoded is List) {
@@ -1188,6 +1202,21 @@ String _tagServerLabel(dynamic entry) {
   return '-';
 }
 
+/// Prefer an explicit local override, then the first centrally assigned tag.
+Future<TagRendezvousServer?> resolvePeerTagServer(Iterable<dynamic> tags) async {
+  final local = tagRendezvousServer(tags);
+  if (local != null || tags.isEmpty) return local;
+  final servers = await fetchTagServers();
+  for (final tag in tags) {
+    for (final server in servers) {
+      if (server.defaultTags.contains(tag)) {
+        return TagRendezvousServer(server.host, server.key);
+      }
+    }
+  }
+  return null;
+}
+
 /// Sets or clears the custom server (and its public key) for [tag].
 ///
 /// Сервер выбирается из общего реестра портала (`GET /api/v1/servers`), ключ
@@ -1229,6 +1258,8 @@ Future<void> editTagServerDialog(String tag) async {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          for (final server in servers.where((s) => s.defaultTags.contains(tag)))
+            Text('${translate('Default')}: ${server.label}'),
           if (!manual)
             Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,

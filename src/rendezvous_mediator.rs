@@ -667,7 +667,7 @@ impl RendezvousMediator {
         #[cfg(windows)]
         if !relay && ph.upnp_port == crate::upnp::TCP_OFFER_SUPPORTED && crate::upnp::enabled() {
             match self
-                .offer_upnp(
+                .offer_port_mapping(
                     peer_addr,
                     ph.socket_addr.clone(),
                     server.clone(),
@@ -676,7 +676,7 @@ impl RendezvousMediator {
                 .await
             {
                 Ok(()) => return Ok(()),
-                Err(err) => log::debug!("Could not offer UPnP connection: {err}"),
+                Err(err) => log::debug!("Could not offer a mapped TCP connection: {err}"),
             }
         }
         if peer_addr_v6.port() > 0 && !relay {
@@ -739,7 +739,7 @@ impl RendezvousMediator {
     }
 
     #[cfg(windows)]
-    async fn offer_upnp(
+    async fn offer_port_mapping(
         &self,
         peer: SocketAddr,
         peer_addr: bytes::Bytes,
@@ -764,7 +764,7 @@ impl RendezvousMediator {
             return Err(err);
         }
         tokio::spawn(mapping.serve(peer, ticket, move |stream, addr| {
-            crate::server::create_upnp_connection(server, stream, addr, meta)
+            crate::server::create_mapped_tcp_connection(server, stream, addr, meta)
         }));
         Ok(())
     }

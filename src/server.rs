@@ -206,7 +206,7 @@ pub async fn create_tcp_connection(
 }
 
 #[cfg(windows)]
-pub(crate) async fn create_upnp_connection(
+pub(crate) async fn create_mapped_tcp_connection(
     server: ServerPtr,
     stream: Stream,
     addr: SocketAddr,
@@ -278,7 +278,7 @@ async fn create_tcp_connection_inner(
     }
 
     if require_encryption && !stream.is_secured() {
-        bail!("UPnP connections require encryption");
+        bail!("Mapped TCP connections require encryption");
     }
 
     #[cfg(target_os = "macos")]

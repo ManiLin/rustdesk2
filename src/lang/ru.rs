@@ -190,6 +190,7 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Auto Login", "Автоматический вход в учётную запись"),
         ("Enable direct IP access", "Использовать прямой IP-доступ"),
         ("Allow UPnP for incoming P2P connections", "Разрешить UPnP для входящих P2P-подключений"),
+        ("Allow PCP for incoming P2P connections", "Разрешить PCP для входящих P2P-подключений"),
         ("Rename", "Переименовать"),
         ("Space", "Место"),
         ("Create desktop shortcut", "Создать ярлык на рабочем столе"),

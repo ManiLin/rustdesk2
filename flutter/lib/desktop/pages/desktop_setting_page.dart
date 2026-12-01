@@ -1319,6 +1319,9 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
       if (isWindows)
         _OptionCheckBox(context, 'Allow UPnP for incoming P2P connections',
             kOptionAllowUpnpP2p, enabled: enabled),
+      if (isWindows)
+        _OptionCheckBox(context, 'Allow PCP for incoming P2P connections',
+            kOptionAllowPcpP2p, enabled: enabled),
       whitelist(),
       ...autoDisconnect(context),
       _OptionCheckBox(context, 'keep-awake-during-incoming-sessions-label',

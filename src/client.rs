@@ -395,7 +395,7 @@ impl Client {
         mut rendezvous_server: String,
         servers: Vec<String>,
         contained: bool,
-        try_upnp: bool,
+        try_port_mapping: bool,
     ) -> ResultType<ConnectionAttempt> {
         let mut start = Instant::now();
         let mut socket = connect_tcp(&*rendezvous_server, CONNECT_TIMEOUT).await;
@@ -466,8 +466,8 @@ impl Client {
         };
         let udp_nat_port = udp.1.map(|x| *x.lock().unwrap()).unwrap_or(0);
         let punch_type = if udp_nat_port > 0 { "UDP" } else { "TCP" };
-        let offer_upnp =
-            try_upnp && !interface.is_force_relay() && !Config::is_proxy() && !use_ws();
+        let offer_port_mapping =
+            try_port_mapping && !interface.is_force_relay() && !Config::is_proxy() && !use_ws();
         msg_out.set_punch_hole_request(PunchHoleRequest {
             id: peer.to_owned(),
             token: token.to_owned(),
@@ -477,7 +477,7 @@ impl Client {
             version: crate::VERSION.to_owned(),
             udp_port: udp_nat_port as _,
             force_relay: interface.is_force_relay(),
-            upnp_port: if offer_upnp {
+            upnp_port: if offer_port_mapping {
                 crate::upnp::TCP_OFFER_SUPPORTED
             } else {
                 0
@@ -548,8 +548,8 @@ impl Client {
                         }
                     }
                     Some(rendezvous_message::Union::RelayResponse(rr)) => {
-                        if offer_upnp && rr.relay_server.is_empty() && rr.upnp_port != 0 {
-                            let upnp_addr = AddrMangle::decode(&rr.socket_addr);
+                        if offer_port_mapping && rr.relay_server.is_empty() && rr.upnp_port != 0 {
+                            let mapped_addr = AddrMangle::decode(&rr.socket_addr);
                             let attempt = async {
                                 let rs_key = if key.is_empty() {
                                     config::RS_PUB_KEY
@@ -557,36 +557,38 @@ impl Client {
                                     &key
                                 };
                                 let rs_pk = get_rs_pk(rs_key)
-                                    .context("Missing ID server key for UPnP connection")?;
+                                    .context("Missing ID server key for mapped TCP connection")?;
                                 let (signed_id, _) = decode_id_pk(rr.pk(), &rs_pk)?;
                                 if signed_id != peer {
-                                    bail!("UPnP offer is for a different peer");
+                                    bail!("Mapped TCP offer is for a different peer");
                                 }
                                 let mut conn =
-                                    crate::upnp::connect(upnp_addr, rr.upnp_port, &rr.uuid).await?;
+                                    crate::upnp::connect(mapped_addr, rr.upnp_port, &rr.uuid).await?;
                                 let pk =
                                     Self::secure_connection(&peer, rr.pk().into(), &key, &mut conn)
                                         .await?;
                                 if pk.is_none() || !conn.is_secured() {
-                                    bail!("The UPnP connection could not be authenticated");
+                                    bail!("The mapped TCP connection could not be authenticated");
                                 }
                                 Ok::<_, hbb_common::anyhow::Error>((conn, pk))
                             };
                             match tokio::time::timeout(crate::upnp::CONNECT_TIMEOUT, attempt).await
                             {
                                 Ok(Ok((conn, pk))) => {
-                                    log::info!("Direct UPnP connection to {upnp_addr}");
+                                    log::info!(
+                                        "Direct mapped TCP connection to {mapped_addr} (UPnP or PCP)"
+                                    );
                                     return Ok((
                                         (conn, true, pk, None, "TCP"),
                                         (rr.feedback, rendezvous_server),
                                         false,
                                     ));
                                 }
-                                Ok(Err(err)) => log::debug!("UPnP connection failed: {err}"),
-                                Err(err) => log::debug!("UPnP connection timed out: {err}"),
+                                Ok(Err(err)) => log::debug!("Mapped TCP connection failed: {err}"),
+                                Err(err) => log::debug!("Mapped TCP connection timed out: {err}"),
                             }
                             drop(socket);
-                            return Self::retry_without_upnp(
+                            return Self::retry_without_port_mapping(
                                 peer,
                                 key,
                                 token,
@@ -693,7 +695,7 @@ impl Client {
         ))
     }
 
-    fn retry_without_upnp(
+    fn retry_without_port_mapping(
         peer: String,
         key: String,
         token: String,

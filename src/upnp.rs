@@ -28,10 +28,10 @@ fn is_public_ipv4(ip: Ipv4Addr) -> bool {
 
 pub(crate) async fn connect(addr: SocketAddr, port: i32, ticket: &str) -> ResultType<Stream> {
     let SocketAddr::V4(addr) = addr else {
-        bail!("Invalid UPnP address");
+        bail!("Invalid mapped TCP address");
     };
     if port <= 0 || i32::from(addr.port()) != port || !is_public_ipv4(*addr.ip()) {
-        bail!("Invalid UPnP address");
+        bail!("Invalid mapped TCP address");
     }
     let ticket = Uuid::parse_str(ticket)?;
     let mut stream = TcpStream::connect(addr).await?;
@@ -43,6 +43,9 @@ pub(crate) async fn connect(addr: SocketAddr, port: i32, ticket: &str) -> Result
 
 #[cfg(windows)]
 pub(crate) use mapping::{enabled, Mapping};
+
+#[cfg(windows)]
+mod pcp;
 
 #[cfg(windows)]
 mod mapping {
@@ -67,7 +70,7 @@ mod mapping {
         io::AsyncReadExt,
         net::TcpListener,
         sync::{Semaphore, SemaphorePermit},
-        time::{interval_at, timeout, Instant},
+        time::{sleep_until, timeout, Instant},
     };
 
     const MAPPING_LEASE: u32 = 120;
@@ -75,36 +78,106 @@ mod mapping {
     const MAPPING_DESCRIPTION: &str = "TnursRemoteDesk";
     const ROUTER_TIMEOUT: Duration = Duration::from_millis(1100);
     const ACCEPT_TIMEOUT: Duration = Duration::from_secs(4);
-    const RENEW_INTERVAL: Duration = Duration::from_secs(60);
+    const RENEW_RETRY: Duration = Duration::from_secs(5);
+    const ALLOW_UPNP: &str = "allow-upnp-p2p";
+    const ALLOW_PCP: &str = "allow-pcp-p2p";
     static PENDING_MAPPINGS: Semaphore = Semaphore::const_new(2);
 
     pub(crate) fn enabled() -> bool {
-        Config::get_option("allow-upnp-p2p") == "Y"
-            && Config::get_option("stop-service") != "Y"
-            && !config::is_disable_tcp_listen()
+        tcp_allowed()
+            && (Config::get_option(ALLOW_UPNP) == "Y" || Config::get_option(ALLOW_PCP) == "Y")
     }
 
-    pub(crate) struct Mapping {
-        gateway: Gateway<Tokio>,
-        listener: TcpListener,
-        local_addr: SocketAddr,
-        external_port: u16,
+    fn tcp_allowed() -> bool {
+        Config::get_option("stop-service") != "Y" && !config::is_disable_tcp_listen()
+    }
+
+    enum Router {
+        Upnp(Gateway<Tokio>),
+        Pcp(pcp::Client),
+    }
+
+    impl Router {
+        fn method(&self) -> &'static str {
+            match self {
+                Self::Upnp(_) => "UPnP",
+                Self::Pcp(_) => "PCP",
+            }
+        }
+
+        fn option(&self) -> &'static str {
+            match self {
+                Self::Upnp(_) => ALLOW_UPNP,
+                Self::Pcp(_) => ALLOW_PCP,
+            }
+        }
+    }
+
+    struct Lease {
+        router: Router,
+        external_addr: SocketAddrV4,
         expires_at: Instant,
-        pending: SemaphorePermit<'static>,
+        renew_at: Instant,
     }
 
-    impl Mapping {
-        pub(crate) async fn open(local_addr: SocketAddr) -> ResultType<Self> {
-            let pending = PENDING_MAPPINGS.try_acquire()?;
-            let SocketAddr::V4(local_addr) = try_into_v4(local_addr) else {
-                bail!("UPnP requires an IPv4 route to the ID server");
-            };
-            let bind_addr = SocketAddrV4::new(*local_addr.ip(), 0).into();
+    impl Lease {
+        async fn open(local_addr: SocketAddrV4) -> ResultType<Self> {
+            if Config::get_option(ALLOW_PCP) == "Y" {
+                match Self::open_pcp(local_addr).await {
+                    Ok(lease) => return Ok(lease),
+                    Err(err) if Config::get_option(ALLOW_UPNP) == "Y" => {
+                        log::debug!("Could not open PCP MAP: {err}");
+                    }
+                    Err(err) => return Err(err),
+                }
+            }
+            if Config::get_option(ALLOW_UPNP) == "Y" {
+                Self::open_upnp(local_addr).await
+            } else {
+                bail!("Automatic port mapping is disabled")
+            }
+        }
+
+        fn new(
+            router: Router,
+            external_addr: SocketAddrV4,
+            requested_at: Instant,
+            duration: Duration,
+        ) -> Self {
+            Self {
+                router,
+                external_addr,
+                expires_at: requested_at + duration,
+                renew_at: requested_at + duration / 2,
+            }
+        }
+
+        async fn open_pcp(local_addr: SocketAddrV4) -> ResultType<Self> {
+            let lease = timeout(ROUTER_TIMEOUT, async {
+                let client = pcp::Client::connect(local_addr).await?;
+                let requested_at = Instant::now();
+                let Some((external_addr, duration)) = client.map(None, MAPPING_LEASE).await? else {
+                    bail!("PCP MAP did not grant a lease");
+                };
+                Ok(Self::new(
+                    Router::Pcp(client),
+                    external_addr,
+                    requested_at,
+                    duration,
+                ))
+            })
+            .await??;
+            if lease.port() == 0 || !is_public_ipv4(*lease.external_addr.ip()) {
+                lease.close().await;
+                bail!("PCP MAP did not grant a public IPv4 endpoint");
+            }
+            Ok(lease)
+        }
+
+        async fn open_upnp(local_addr: SocketAddrV4) -> ResultType<Self> {
             timeout(ROUTER_TIMEOUT, async {
-                let listener = TcpListener::bind(bind_addr).await?;
-                let local_addr = listener.local_addr()?;
                 let gateway = search_gateway(SearchOptions {
-                    bind_addr,
+                    bind_addr: SocketAddrV4::new(*local_addr.ip(), 0).into(),
                     timeout: Some(ROUTER_TIMEOUT),
                     ..Default::default()
                 })
@@ -115,35 +188,159 @@ mod mapping {
                 if !is_public_ipv4(external_ip) {
                     bail!("The UPnP gateway does not have a public IPv4 address");
                 }
-                let expires_at = Instant::now() + LEASE_DURATION;
+                let requested_at = Instant::now();
                 let external_port = gateway
-                    .add_any_port(TCP, local_addr, MAPPING_LEASE, MAPPING_DESCRIPTION)
+                    .add_any_port(TCP, local_addr.into(), MAPPING_LEASE, MAPPING_DESCRIPTION)
                     .await?;
-                Ok(Self {
-                    gateway,
-                    listener,
-                    local_addr,
-                    external_port,
-                    expires_at,
-                    pending,
-                })
+                Ok(Self::new(
+                    Router::Upnp(gateway),
+                    SocketAddrV4::new(external_ip, external_port),
+                    requested_at,
+                    LEASE_DURATION,
+                ))
             })
             .await?
         }
 
+        fn method(&self) -> &'static str {
+            self.router.method()
+        }
+
+        fn port(&self) -> u16 {
+            self.external_addr.port()
+        }
+
+        fn accepts_connections(&self) -> bool {
+            tcp_allowed() && Config::get_option(self.router.option()) == "Y"
+        }
+
+        async fn refresh(&self, local_addr: SocketAddrV4) -> ResultType<(SocketAddrV4, Duration)> {
+            match &self.router {
+                Router::Upnp(gateway) => {
+                    gateway
+                        .add_port(
+                            TCP,
+                            self.external_addr.port(),
+                            local_addr.into(),
+                            MAPPING_LEASE,
+                            MAPPING_DESCRIPTION,
+                        )
+                        .await?;
+                    Ok((self.external_addr, LEASE_DURATION))
+                }
+                Router::Pcp(client) => client
+                    .map(Some(self.external_addr), MAPPING_LEASE)
+                    .await?
+                    .ok_or_else(|| hbb_common::anyhow::anyhow!("PCP MAP did not renew the lease")),
+            }
+        }
+
+        async fn keep_alive(&mut self, local_addr: SocketAddrV4) {
+            while self.renew_at < self.expires_at {
+                sleep_until(self.renew_at).await;
+                let requested_at = Instant::now();
+                if requested_at >= self.expires_at {
+                    break;
+                }
+                let result = timeout(ROUTER_TIMEOUT, self.refresh(local_addr)).await;
+                match result {
+                    Ok(Ok((external_addr, duration))) => {
+                        let previous_addr = self.external_addr;
+                        self.external_addr = external_addr;
+                        self.expires_at = requested_at + duration;
+                        if previous_addr != external_addr {
+                            log::debug!("{} changed the mapped endpoint", self.router.method());
+                            self.close().await;
+                            break;
+                        }
+                        self.renew_at = requested_at + duration / 2;
+                        continue;
+                    }
+                    Ok(Err(err)) => {
+                        log::debug!("Could not renew {} mapping: {err}", self.router.method())
+                    }
+                    Err(err) => {
+                        log::debug!("Timed out renewing {} mapping: {err}", self.router.method())
+                    }
+                }
+                self.renew_at = Instant::now() + RENEW_RETRY;
+            }
+            // Let the established TCP session finish even if the router lease expires.
+            std::future::pending::<()>().await;
+        }
+
+        async fn close(&self) {
+            if Instant::now() >= self.expires_at {
+                return;
+            }
+            let result = timeout(ROUTER_TIMEOUT, async {
+                match &self.router {
+                    Router::Upnp(gateway) => {
+                        gateway.remove_port(TCP, self.external_addr.port()).await?
+                    }
+                    Router::Pcp(client) => {
+                        client.map(Some(self.external_addr), 0).await?;
+                    }
+                }
+                Ok::<_, hbb_common::anyhow::Error>(())
+            })
+            .await;
+            match result {
+                Ok(Ok(())) => {}
+                Ok(Err(err)) => {
+                    log::debug!("Could not remove {} mapping: {err}", self.router.method())
+                }
+                Err(err) => {
+                    log::debug!("Timed out removing {} mapping: {err}", self.router.method())
+                }
+            }
+        }
+    }
+
+    pub(crate) struct Mapping {
+        listener: TcpListener,
+        local_addr: SocketAddrV4,
+        lease: Lease,
+        pending: SemaphorePermit<'static>,
+    }
+
+    impl Mapping {
+        pub(crate) async fn open(local_addr: SocketAddr) -> ResultType<Self> {
+            let pending = PENDING_MAPPINGS.try_acquire()?;
+            let SocketAddr::V4(local_addr) = try_into_v4(local_addr) else {
+                bail!("Port mapping requires an IPv4 route to the ID server");
+            };
+            let listener = TcpListener::bind(SocketAddrV4::new(*local_addr.ip(), 0)).await?;
+            let SocketAddr::V4(local_addr) = listener.local_addr()? else {
+                bail!("Port mapping requires an IPv4 listener");
+            };
+            let lease = Lease::open(local_addr).await?;
+            log::info!(
+                "{} opened TCP mapping on external port {}",
+                lease.method(),
+                lease.port()
+            );
+            Ok(Self {
+                listener,
+                local_addr,
+                lease,
+                pending,
+            })
+        }
+
         pub(crate) fn port(&self) -> u16 {
-            self.external_port
+            self.lease.port()
         }
 
         pub(crate) async fn close(&self) {
-            close_mapping(&self.gateway, self.external_port, self.expires_at).await;
+            self.lease.close().await;
         }
 
         async fn accept(&self, peer: SocketAddr, ticket: Uuid) -> ResultType<(Stream, SocketAddr)> {
             timeout(ACCEPT_TIMEOUT, async {
                 loop {
                     let (mut stream, addr) = self.listener.accept().await?;
-                    if addr.ip() != try_into_v4(peer).ip() || !enabled() {
+                    if addr.ip() != try_into_v4(peer).ip() || !self.lease.accepts_connections() {
                         continue;
                     }
                     let mut received_ticket = [0; 16];
@@ -157,7 +354,7 @@ mod mapping {
                     ) && received_ticket == *ticket.as_bytes()
                     {
                         stream.set_nodelay(true)?;
-                        return Ok((Stream::from(stream, self.local_addr), addr));
+                        return Ok((Stream::from(stream, self.local_addr.into()), addr));
                     }
                 }
             })
@@ -175,64 +372,29 @@ mod mapping {
             match self.accept(peer, ticket).await {
                 Ok((stream, addr)) => {
                     let Self {
-                        gateway,
                         listener,
                         local_addr,
-                        external_port,
-                        mut expires_at,
+                        mut lease,
                         pending,
                     } = self;
                     drop(listener);
                     drop(pending);
-                    let renew = async {
-                        let mut timer =
-                            interval_at(Instant::now() + RENEW_INTERVAL, RENEW_INTERVAL);
-                        loop {
-                            timer.tick().await;
-                            let now = Instant::now();
-                            if now >= expires_at {
-                                continue;
-                            }
-                            let renewal = gateway.add_port(
-                                TCP,
-                                external_port,
-                                local_addr,
-                                MAPPING_LEASE,
-                                MAPPING_DESCRIPTION,
-                            );
-                            match timeout(ROUTER_TIMEOUT, renewal).await {
-                                Ok(Ok(())) => expires_at = now + LEASE_DURATION,
-                                Ok(Err(err)) => log::debug!("Could not renew UPnP mapping: {err}"),
-                                Err(err) => log::debug!("Timed out renewing UPnP mapping: {err}"),
-                            }
-                        }
-                    };
+                    log::info!("Accepted mapped TCP connection via {}", lease.method());
                     tokio::select! {
                         result = handle_connection(stream, addr) => {
                             if let Err(err) = result {
-                                log::debug!("UPnP connection ended: {err}");
+                                log::debug!("Mapped TCP connection ended: {err}");
                             }
                         }
-                        _ = renew => {}
+                        _ = lease.keep_alive(local_addr) => {}
                     }
-                    close_mapping(&gateway, external_port, expires_at).await;
+                    lease.close().await;
                 }
                 Err(err) => {
-                    log::debug!("No connection to UPnP mapping: {err}");
+                    log::debug!("No connection to {} mapping: {err}", self.lease.method());
                     self.close().await;
                 }
             }
-        }
-    }
-
-    async fn close_mapping(gateway: &Gateway<Tokio>, port: u16, expires_at: Instant) {
-        if Instant::now() >= expires_at {
-            return;
-        }
-        match timeout(ROUTER_TIMEOUT, gateway.remove_port(TCP, port)).await {
-            Ok(Ok(())) => {}
-            Ok(Err(err)) => log::debug!("Could not remove UPnP mapping: {err}"),
-            Err(err) => log::debug!("Timed out removing UPnP mapping: {err}"),
         }
     }
 }

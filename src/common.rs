@@ -2260,6 +2260,8 @@ pub fn apply_build_preset_password() {
 }
 
 pub fn load_custom_client() {
+    #[cfg(windows)]
+    crate::upnp::apply_default_options();
     #[cfg(debug_assertions)]
     if let Ok(data) = std::fs::read_to_string("./custom.txt") {
         read_custom_client(data.trim());
@@ -2360,6 +2362,8 @@ pub fn get_dst_align_rgba() -> usize {
 }
 
 pub fn read_custom_client(config: &str) {
+    #[cfg(windows)]
+    crate::upnp::apply_default_options();
     let Ok(data) = decode64(config) else {
         log::error!("Failed to decode custom client config");
         return;

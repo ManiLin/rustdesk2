@@ -1697,6 +1697,8 @@ String bool2option(String option, bool b) {
       option != kOptionEnableUdpPunch &&
       option != kOptionEnableIpv6Punch) {
     res = b ? defaultOptionYes : 'N';
+  } else if (option == kOptionAllowUpnpP2p || option == kOptionAllowPcpP2p) {
+    res = b ? 'Y' : 'N';
   } else if (option.startsWith('allow-') ||
       option == kOptionStopService ||
       option == kOptionDirectServer ||

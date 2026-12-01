@@ -42,7 +42,7 @@ pub(crate) async fn connect(addr: SocketAddr, port: i32, ticket: &str) -> Result
 }
 
 #[cfg(windows)]
-pub(crate) use mapping::{enabled, Mapping};
+pub(crate) use mapping::{apply_default_options, enabled, Mapping};
 
 #[cfg(windows)]
 mod pcp;
@@ -82,6 +82,15 @@ mod mapping {
     const ALLOW_UPNP: &str = "allow-upnp-p2p";
     const ALLOW_PCP: &str = "allow-pcp-p2p";
     static PENDING_MAPPINGS: Semaphore = Semaphore::const_new(2);
+
+    pub(crate) fn apply_default_options() {
+        let mut settings = config::DEFAULT_SETTINGS.write().unwrap();
+        for key in [ALLOW_UPNP, ALLOW_PCP] {
+            settings
+                .entry(key.to_owned())
+                .or_insert_with(|| "Y".to_owned());
+        }
+    }
 
     pub(crate) fn enabled() -> bool {
         tcp_allowed()

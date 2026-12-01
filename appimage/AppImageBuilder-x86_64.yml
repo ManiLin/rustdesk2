@@ -18,7 +18,7 @@ AppDir:
     id: rustdesk
     name: rustdesk
     icon: rustdesk
-    version: 1.4.9-29
+    version: 1.4.9-30
     exec: usr/share/rustdesk/rustdesk
     exec_args: $@
   apt:

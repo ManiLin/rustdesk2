@@ -11,6 +11,9 @@ use hbb_common::{
 use std::net::{Ipv4Addr, SocketAddrV4};
 use uuid::Uuid;
 
+#[cfg(windows)]
+mod adapter;
+
 pub(crate) const PORT: u16 = 49000;
 // Fork-specific fixed32 field in PunchHoleRequest, PunchHole, FetchLocalAddr and
 // RelayResponse. Keep the field number and IPv4 representation in sync with hbbs.
@@ -93,26 +96,10 @@ pub(crate) fn verify_offer(
 pub(crate) async fn local_ip() -> Option<Ipv4Addr> {
     #[cfg(windows)]
     {
-        tokio::task::spawn_blocking(|| {
-            default_net::get_interfaces()
-                .into_iter()
-                .filter(|interface| {
-                    interface
-                        .friendly_name
-                        .as_deref()
-                        .is_some_and(|name| name.eq_ignore_ascii_case("wt0"))
-                        || interface
-                            .description
-                            .as_deref()
-                            .is_some_and(|name| name.to_ascii_lowercase().contains("netbird"))
-                })
-                .flat_map(|interface| interface.ipv4)
-                .map(|net| net.addr)
-                .find(|ip| in_netbird_subnet(*ip))
-        })
-        .await
-        .ok()
-        .flatten()
+        tokio::task::spawn_blocking(|| adapter::find_ipv4(in_netbird_subnet))
+            .await
+            .ok()
+            .flatten()
     }
     #[cfg(not(windows))]
     None

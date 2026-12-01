@@ -13,6 +13,7 @@ mod server;
 pub use self::server::*;
 mod client;
 mod lan;
+mod netbird;
 mod upnp;
 #[cfg(not(any(target_os = "ios")))]
 mod rendezvous_mediator;

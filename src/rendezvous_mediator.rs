@@ -136,6 +136,8 @@ impl RendezvousMediator {
         tokio::spawn(async move {
             direct_server(server_cloned).await;
         });
+        #[cfg(windows)]
+        tokio::spawn(crate::netbird::serve());
         #[cfg(target_os = "android")]
         let start_lan_listening = true;
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -585,6 +587,10 @@ impl RendezvousMediator {
             fla.control_permissions.clone().into_option(),
             fla.controlled_context.clone().into_option(),
         );
+        #[cfg(windows)]
+        if !relay && self.offer_netbird(crate::netbird::address(&fla), &fla.socket_addr, &server, &meta).await {
+            return Ok(());
+        }
         if peer_addr_v6.port() > 0 && !relay {
             socket_addr_v6 = start_ipv6(peer_addr_v6, addr, server.clone(), meta.clone()).await;
         }
@@ -660,10 +666,16 @@ impl RendezvousMediator {
         let peer_addr_v6 = hbb_common::AddrMangle::decode(&ph.socket_addr_v6);
         let relay = use_ws() || Config::is_proxy() || ph.force_relay;
         let mut socket_addr_v6 = Default::default();
+        #[cfg(windows)]
+        let netbird_ip = crate::netbird::address(&ph);
         let meta = connection_meta(
             ph.control_permissions.into_option(),
             ph.controlled_context.into_option(),
         );
+        #[cfg(windows)]
+        if !relay && self.offer_netbird(netbird_ip, &ph.socket_addr, &server, &meta).await {
+            return Ok(());
+        }
         #[cfg(windows)]
         if !relay && ph.upnp_port == crate::upnp::TCP_OFFER_SUPPORTED && crate::upnp::enabled() {
             match self
@@ -736,6 +748,60 @@ impl RendezvousMediator {
         socket.send_raw(bytes).await?;
         crate::accept_connection(server.clone(), socket, peer_addr, true, meta).await;
         Ok(())
+    }
+
+    #[cfg(windows)]
+    async fn offer_netbird(
+        &self,
+        source: Option<std::net::Ipv4Addr>,
+        peer_addr: &bytes::Bytes,
+        server: &ServerPtr,
+        meta: &ConnectionMeta,
+    ) -> bool {
+        let Some(source) = source else {
+            return false;
+        };
+        let Some(offer) = crate::netbird::offer(source) else {
+            return false;
+        };
+        let send_offer = async {
+            let mut socket = connect_tcp(&*self.host, 1000).await?;
+            let mut response = RelayResponse {
+                socket_addr: peer_addr.clone(),
+                uuid: offer.ticket().to_string(),
+                version: crate::VERSION.to_owned(),
+                ..Default::default()
+            };
+            response.set_id(Config::get_id());
+            crate::netbird::advertise(&mut response, offer.address());
+            crate::netbird::sign_offer(&mut response, source, offer.address(), offer.ticket())?;
+            let mut msg = Message::new();
+            msg.set_relay_response(response);
+            socket.send(&msg).await
+        };
+        match tokio::time::timeout(Duration::from_secs(1), send_offer).await {
+            Ok(Ok(())) => {}
+            Ok(Err(err)) => {
+                log::debug!("Could not offer NetBird connection: {err}");
+                return false;
+            }
+            Err(_) => {
+                log::debug!("Timed out offering NetBird connection");
+                return false;
+            }
+        }
+        let server = server.clone();
+        let meta = meta.clone();
+        tokio::spawn(async move {
+            match offer.accept().await {
+                Ok((stream, addr)) => {
+                    log::info!("Accepted NetBird connection from {addr}");
+                    allow_err!(crate::server::create_mapped_tcp_connection(server, stream, addr, meta).await);
+                }
+                Err(err) => log::debug!("No connection to NetBird listener: {err}"),
+            }
+        });
+        true
     }
 
     #[cfg(windows)]

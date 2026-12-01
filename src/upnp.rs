@@ -11,7 +11,7 @@ use uuid::Uuid;
 pub(crate) const TCP_OFFER_SUPPORTED: i32 = -1;
 pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 
-pub(crate) fn is_public_ipv4(ip: Ipv4Addr) -> bool {
+fn is_public_ipv4(ip: Ipv4Addr) -> bool {
     !matches!(
         ip.octets(),
         [0 | 10 | 127 | 224..=255, ..]
@@ -47,7 +47,6 @@ pub(crate) use mapping::{enabled, Mapping};
 #[cfg(windows)]
 mod mapping {
     use super::*;
-    use crate::server::{ConnectionMeta, ServerPtr};
     use hbb_common::{
         config::{self, Config},
         log, try_into_v4,
@@ -60,7 +59,10 @@ mod mapping {
         PortMappingProtocol::TCP,
         SearchOptions,
     };
-    use std::net::{IpAddr, SocketAddrV4};
+    use std::{
+        future::Future,
+        net::{IpAddr, SocketAddrV4},
+    };
     use tokio::{
         io::AsyncReadExt,
         net::TcpListener,
@@ -162,13 +164,14 @@ mod mapping {
             .await?
         }
 
-        pub(crate) async fn serve(
+        pub(crate) async fn serve<Fut>(
             self,
             peer: SocketAddr,
             ticket: Uuid,
-            server: ServerPtr,
-            meta: ConnectionMeta,
-        ) {
+            handle_connection: impl FnOnce(Stream, SocketAddr) -> Fut,
+        ) where
+            Fut: Future<Output = ResultType<()>>,
+        {
             match self.accept(peer, ticket).await {
                 Ok((stream, addr)) => {
                     let Self {
@@ -205,7 +208,7 @@ mod mapping {
                         }
                     };
                     tokio::select! {
-                        result = crate::server::create_upnp_connection(server, stream, addr, meta) => {
+                        result = handle_connection(stream, addr) => {
                             if let Err(err) = result {
                                 log::debug!("UPnP connection ended: {err}");
                             }

@@ -1,6 +1,6 @@
 [package]
 name = "rustdesk"
-version = "1.4.9-27"
+version = "1.4.9-28"
 authors = ["rustdesk <info@rustdesk.com>"]
 edition = "2021"
 build= "build.rs"
@@ -102,7 +102,8 @@ system_shutdown = "4.0"
 qrcode-generator = "4.1"
 
 [target.'cfg(target_os = "windows")'.dependencies]
-igd-next = { version = "0.16.2", features = ["aio_tokio"] }
+# 0.16.2 pulls in an HTTP client that is incompatible with the Windows Rust 1.75 toolchain.
+igd-next = { version = "=0.16.1", features = ["aio_tokio"] }
 winapi = { version = "0.3", features = [
     "winuser",
     "dwmapi",

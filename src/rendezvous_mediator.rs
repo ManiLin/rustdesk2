@@ -763,7 +763,9 @@ impl RendezvousMediator {
             mapping.close().await;
             return Err(err);
         }
-        tokio::spawn(mapping.serve(peer, ticket, server, meta));
+        tokio::spawn(mapping.serve(peer, ticket, move |stream, addr| {
+            crate::server::create_upnp_connection(server, stream, addr, meta)
+        }));
         Ok(())
     }
 

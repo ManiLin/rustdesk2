@@ -103,6 +103,7 @@ const String kOptionEnableRecordSession = "enable-record-session";
 const String kOptionDirectServer = "direct-server";
 const String kOptionAllowUpnpP2p = "allow-upnp-p2p";
 const String kOptionAllowPcpP2p = "allow-pcp-p2p";
+const String kOptionNetBirdGatewayIp = "netbird-gateway-ip";
 const String kOptionDirectAccessPort = "direct-access-port";
 const String kOptionAllowAutoDisconnect = "allow-auto-disconnect";
 const String kOptionAutoDisconnectTimeout = "auto-disconnect-timeout";

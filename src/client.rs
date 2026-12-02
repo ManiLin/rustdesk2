@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     ffi::c_void,
-    net::{Ipv4Addr, SocketAddr, SocketAddrV4},
+    net::{SocketAddr, SocketAddrV4},
     ops::Deref,
     str::FromStr,
     sync::{
@@ -346,11 +346,8 @@ impl Client {
         } else {
             (None, None)
         };
-        let netbird_ip = if !interface.is_force_relay() && !Config::is_proxy() && !use_ws() {
-            tokio::time::timeout(Duration::from_millis(300), crate::netbird::local_ip())
-                .await
-                .ok()
-                .flatten()
+        let netbird_route = if !interface.is_force_relay() && !Config::is_proxy() && !use_ws() {
+            crate::netbird::Route::select().await
         } else {
             None
         };
@@ -366,9 +363,9 @@ impl Client {
             servers.clone(),
             contained,
             true,
-            netbird_ip,
+            netbird_route,
         );
-        if netbird_ip.is_some() || udp.0.is_none() {
+        if netbird_route.is_some() || udp.0.is_none() {
             return fut.await;
         }
         let mut connect_futures = Vec::new();
@@ -385,7 +382,7 @@ impl Client {
             servers,
             contained,
             true,
-            netbird_ip,
+            netbird_route,
         );
         connect_futures.push(fut.boxed());
         match select_ok(connect_futures).await {
@@ -406,7 +403,7 @@ impl Client {
         servers: Vec<String>,
         contained: bool,
         try_port_mapping: bool,
-        netbird_ip: Option<Ipv4Addr>,
+        netbird_route: Option<crate::netbird::Route>,
     ) -> ResultType<ConnectionAttempt> {
         let mut start = Instant::now();
         let mut socket = connect_tcp(&*rendezvous_server, CONNECT_TIMEOUT).await;
@@ -496,8 +493,8 @@ impl Client {
             socket_addr_v6: ipv6.1.unwrap_or_default(),
             ..Default::default()
         };
-        if let Some(ip) = netbird_ip {
-            crate::netbird::advertise(&mut request, ip);
+        if let Some(route) = netbird_route {
+            crate::netbird::advertise(&mut request, route.expected_source());
         }
         msg_out.set_punch_hole_request(request);
         for i in 1..=3 {
@@ -563,9 +560,9 @@ impl Client {
                         }
                     }
                     Some(rendezvous_message::Union::RelayResponse(rr)) => {
-                        let netbird_route = netbird_ip.zip(crate::netbird::address(&rr));
+                        let netbird_offer = netbird_route.zip(crate::netbird::address(&rr));
                         if rr.relay_server.is_empty()
-                            && (netbird_route.is_some() || offer_port_mapping && rr.upnp_port != 0)
+                            && (netbird_offer.is_some() || offer_port_mapping && rr.upnp_port != 0)
                         {
                             let attempt = async {
                                 let rs_key = if key.is_empty() {
@@ -579,10 +576,15 @@ impl Client {
                                 if signed_id != peer {
                                     bail!("Mapped TCP offer is for a different peer");
                                 }
-                                let mut conn = match netbird_route {
-                                    Some((local, target)) => {
-                                        crate::netbird::verify_offer(&rr, local, target, device_key)?;
-                                        crate::netbird::connect(local, target, &rr.uuid).await?
+                                let mut conn = match netbird_offer {
+                                    Some((route, target)) => {
+                                        crate::netbird::verify_offer(
+                                            &rr,
+                                            route.expected_source(),
+                                            target,
+                                            device_key,
+                                        )?;
+                                        route.connect(target, &rr.uuid).await?
                                     }
                                     None => {
                                         let target = AddrMangle::decode(&rr.socket_addr);
@@ -600,7 +602,7 @@ impl Client {
                             match tokio::time::timeout(crate::upnp::CONNECT_TIMEOUT, attempt).await
                             {
                                 Ok(Ok((conn, pk))) => {
-                                    if let Some((_, ip)) = netbird_route {
+                                    if let Some((_, ip)) = netbird_offer {
                                         log::info!("Direct NetBird connection to {}", SocketAddrV4::new(ip, crate::netbird::PORT));
                                     } else {
                                         let mapped_addr = AddrMangle::decode(&rr.socket_addr);
@@ -623,7 +625,7 @@ impl Client {
                                 conn_type,
                                 interface,
                                 rendezvous_server,
-                                netbird_route.is_some() && offer_port_mapping,
+                                netbird_offer.is_some() && offer_port_mapping,
                             )
                             .await;
                         }

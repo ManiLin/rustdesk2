@@ -1629,6 +1629,56 @@ class _NetworkState extends State<_Network> with AutomaticKeepAliveClientMixin {
 
   final scrollController = ScrollController();
 
+  void changeNetBirdGateway() {
+    var value = bind.mainGetLocalOption(key: kOptionNetBirdGatewayIp);
+    String? error;
+    gFFI.dialogManager.show((update, close, _) {
+      Future<void> save() async {
+        final input = value.trim();
+        final ip = InternetAddress.tryParse(input);
+        if (input.isNotEmpty &&
+            (ip == null ||
+                ip.type != InternetAddressType.IPv4 ||
+                ip.rawAddress[0] != 100 ||
+                ip.rawAddress[1] != 126)) {
+          update(() {
+            error = translate('Enter an IPv4 address in 100.126.0.0/16.');
+          });
+          return;
+        }
+        await bind.mainSetLocalOption(
+          key: kOptionNetBirdGatewayIp,
+          value: ip?.address ?? '',
+        );
+        close();
+        if (mounted) setState(() {});
+      }
+
+      return CustomAlertDialog(
+        title: Text(translate('NetBird gateway IP')),
+        content: SizedBox(
+          width: 400,
+          child: TextFormField(
+            initialValue: value,
+            autofocus: true,
+            decoration: InputDecoration(
+              hintText: '100.126.x.x',
+              helperText:
+                  translate('Leave blank to detect NetBird automatically.'),
+              errorText: error,
+            ),
+            onChanged: (input) => value = input,
+            onFieldSubmitted: (_) => save(),
+          ),
+        ),
+        actions: [
+          dialogButton('Cancel', onPressed: () => close(), isOutline: true),
+          dialogButton('Apply', onPressed: save),
+        ],
+      );
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     super.build(context);
@@ -1733,6 +1783,10 @@ class _NetworkState extends State<_Network> with AutomaticKeepAliveClientMixin {
         );
 
     final outgoingOnly = bind.isOutgoingOnly();
+    final showNetBirdGateway = isWindows && !isWeb && !bind.isIncomingOnly();
+    final netBirdGateway = showNetBirdGateway
+        ? bind.mainGetLocalOption(key: kOptionNetBirdGatewayIp)
+        : '';
 
     final divider = const Divider(height: 1, indent: 16, endIndent: 16);
     return _Card(
@@ -1762,6 +1816,17 @@ class _NetworkState extends State<_Network> with AutomaticKeepAliveClientMixin {
                     'Use WebSocket',
                     '${translate('websocket_tip')}\n\n${translate('server-oss-not-support-tip')}',
                     kOptionAllowWebSocket),
+              if (showNetBirdGateway) ...[
+                divider,
+                listTile(
+                  icon: Icons.router_outlined,
+                  title: 'NetBird gateway IP',
+                  onTap: isOptionFixed(kOptionNetBirdGatewayIp)
+                      ? null
+                      : changeNetBirdGateway,
+                  trailing: netBirdGateway.isEmpty ? null : Text(netBirdGateway),
+                ),
+              ],
               if (!isWeb)
                 futureBuilder(
                   future: bind.mainIsUsingPublicServer(),

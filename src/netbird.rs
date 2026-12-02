@@ -2,6 +2,7 @@
 use hbb_common::{anyhow::anyhow, config::Config};
 use hbb_common::{
     bail,
+    config::LocalConfig,
     protobuf::{Message, UnknownValueRef},
     rendezvous_proto::RelayResponse,
     sodiumoxide::crypto::sign,
@@ -19,6 +20,7 @@ pub(crate) const PORT: u16 = 49000;
 // RelayResponse. Keep the field number and IPv4 representation in sync with hbbs.
 const ADDRESS_FIELD: u32 = 50126;
 const SIGNED_OFFER_FIELD: u32 = 50127;
+const GATEWAY_OPTION: &str = "netbird-gateway-ip";
 
 fn in_netbird_subnet(ip: Ipv4Addr) -> bool {
     ip.octets().starts_with(&[100, 126])
@@ -105,18 +107,60 @@ pub(crate) async fn local_ip() -> Option<Ipv4Addr> {
     None
 }
 
-pub(crate) async fn connect(local: Ipv4Addr, peer: Ipv4Addr, ticket: &str) -> ResultType<Stream> {
-    let ticket = Uuid::parse_str(ticket)?;
-    if local == peer || !in_netbird_subnet(local) || !in_netbird_subnet(peer) {
-        bail!("Invalid NetBird endpoint");
+#[derive(Clone, Copy)]
+pub(crate) enum Route {
+    Adapter(Ipv4Addr),
+    Gateway(Ipv4Addr),
+}
+
+impl Route {
+    pub(crate) async fn select() -> Option<Self> {
+        if !cfg!(windows) {
+            return None;
+        }
+        let configured = LocalConfig::get_option_from_file(GATEWAY_OPTION);
+        let configured = configured.trim();
+        if !configured.is_empty() {
+            let ip = configured.parse::<Ipv4Addr>().ok()?;
+            return in_netbird_subnet(ip).then_some(Self::Gateway(ip));
+        }
+        tokio::time::timeout(std::time::Duration::from_millis(300), local_ip())
+            .await
+            .ok()
+            .flatten()
+            .map(Self::Adapter)
     }
-    let socket = TcpSocket::new_v4()?;
-    socket.bind(SocketAddrV4::new(local, 0).into())?;
-    let mut stream = socket.connect(SocketAddrV4::new(peer, PORT).into()).await?;
-    stream.set_nodelay(true)?;
-    stream.write_all(ticket.as_bytes()).await?;
-    let local_addr = stream.local_addr()?;
-    Ok(Stream::from(stream, local_addr))
+
+    fn bind_address(self) -> Option<SocketAddrV4> {
+        match self {
+            Self::Adapter(ip) => Some(SocketAddrV4::new(ip, 0)),
+            // The gateway's overlay IP is the expected SNAT source, not a local address.
+            Self::Gateway(_) => None,
+        }
+    }
+
+    pub(crate) fn expected_source(self) -> Ipv4Addr {
+        match self {
+            Self::Adapter(ip) | Self::Gateway(ip) => ip,
+        }
+    }
+
+    pub(crate) async fn connect(self, peer: Ipv4Addr, ticket: &str) -> ResultType<Stream> {
+        let ticket = Uuid::parse_str(ticket)?;
+        let source = self.expected_source();
+        if source == peer || !in_netbird_subnet(source) || !in_netbird_subnet(peer) {
+            bail!("Invalid NetBird endpoint");
+        }
+        let socket = TcpSocket::new_v4()?;
+        if let Some(local) = self.bind_address() {
+            socket.bind(local.into())?;
+        }
+        let mut stream = socket.connect(SocketAddrV4::new(peer, PORT).into()).await?;
+        stream.set_nodelay(true)?;
+        stream.write_all(ticket.as_bytes()).await?;
+        let local_addr = stream.local_addr()?;
+        Ok(Stream::from(stream, local_addr))
+    }
 }
 
 #[cfg(windows)]
@@ -286,7 +330,14 @@ mod listener {
             let Some(pending) = offers.pending.get(&ticket) else {
                 bail!("Unknown ticket");
             };
-            if pending.source != *peer.ip() || Instant::now() >= pending.expires_at || !enabled() {
+            if pending.source != *peer.ip() {
+                bail!(
+                    "Source {} does not match expected NetBird IP {}",
+                    peer.ip(),
+                    pending.source
+                );
+            }
+            if Instant::now() >= pending.expires_at || !enabled() {
                 bail!("Invalid ticket");
             }
             offers.pending.remove(&ticket).map(|pending| pending.socket)
@@ -307,6 +358,18 @@ mod listener {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn routed_connection_advertises_gateway_without_binding_to_it() {
+        let ip = Ipv4Addr::new(100, 126, 20, 1);
+        let gateway = Route::Gateway(ip);
+        assert_eq!(gateway.expected_source(), ip);
+        assert_eq!(gateway.bind_address(), None);
+
+        let adapter = Route::Adapter(ip);
+        assert_eq!(adapter.expected_source(), ip);
+        assert_eq!(adapter.bind_address(), Some(SocketAddrV4::new(ip, 0)));
+    }
 
     #[test]
     fn netbird_address_survives_rendezvous_serialization() {

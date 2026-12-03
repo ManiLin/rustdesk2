@@ -346,10 +346,10 @@ impl Client {
         } else {
             (None, None)
         };
-        let netbird_route = if !interface.is_force_relay() && !Config::is_proxy() && !use_ws() {
-            crate::netbird::Route::select().await
+        let netbird_routes = if !interface.is_force_relay() && !Config::is_proxy() && !use_ws() {
+            crate::netbird::Route::candidates().await
         } else {
-            None
+            [None, None]
         };
         let fut = Self::_start_inner(
             peer.to_owned(),
@@ -363,9 +363,9 @@ impl Client {
             servers.clone(),
             contained,
             true,
-            netbird_route,
+            netbird_routes,
         );
-        if netbird_route.is_some() || udp.0.is_none() {
+        if netbird_routes[0].is_some() || udp.0.is_none() {
             return fut.await;
         }
         let mut connect_futures = Vec::new();
@@ -382,7 +382,7 @@ impl Client {
             servers,
             contained,
             true,
-            netbird_route,
+            netbird_routes,
         );
         connect_futures.push(fut.boxed());
         match select_ok(connect_futures).await {
@@ -403,7 +403,7 @@ impl Client {
         servers: Vec<String>,
         contained: bool,
         try_port_mapping: bool,
-        netbird_route: Option<crate::netbird::Route>,
+        [netbird_route, next_netbird_route]: [Option<crate::netbird::Route>; 2],
     ) -> ResultType<ConnectionAttempt> {
         let mut start = Instant::now();
         let mut socket = connect_tcp(&*rendezvous_server, CONNECT_TIMEOUT).await;
@@ -485,7 +485,7 @@ impl Client {
             version: crate::VERSION.to_owned(),
             udp_port: udp_nat_port as _,
             force_relay: interface.is_force_relay(),
-            upnp_port: if offer_port_mapping {
+            upnp_port: if offer_port_mapping && next_netbird_route.is_none() {
                 crate::upnp::TCP_OFFER_SUPPORTED
             } else {
                 0
@@ -497,6 +497,7 @@ impl Client {
             crate::netbird::advertise(&mut request, route.expected_source());
         }
         msg_out.set_punch_hole_request(request);
+        let mut retry = next_netbird_route.map(|route| (offer_port_mapping, Some(route)));
         for i in 1..=3 {
             log::info!(
                 "#{} {} punch attempt with {}, id: {}",
@@ -510,6 +511,19 @@ impl Client {
             if let Some(msg_in) =
                 crate::get_next_nonkeyexchange_msg(&mut socket, Some(i * 3000)).await
             {
+                if next_netbird_route.is_some() {
+                    use rendezvous_message::Union::{PunchHoleResponse, RelayResponse};
+                    let no_netbird_offer = match &msg_in.union {
+                        Some(PunchHoleResponse(ph)) => !ph.socket_addr.is_empty(),
+                        Some(RelayResponse(rr)) => {
+                            !rr.relay_server.is_empty() || crate::netbird::address(rr).is_none()
+                        }
+                        _ => false,
+                    };
+                    if no_netbird_offer {
+                        break;
+                    }
+                }
                 match msg_in.union {
                     Some(rendezvous_message::Union::PunchHoleResponse(ph)) => {
                         if ph.socket_addr.is_empty() {
@@ -602,8 +616,12 @@ impl Client {
                             match tokio::time::timeout(crate::upnp::CONNECT_TIMEOUT, attempt).await
                             {
                                 Ok(Ok((conn, pk))) => {
-                                    if let Some((_, ip)) = netbird_offer {
-                                        log::info!("Direct NetBird connection to {}", SocketAddrV4::new(ip, crate::netbird::PORT));
+                                    if let Some((route, ip)) = netbird_offer {
+                                        log::info!(
+                                            "Direct NetBird connection to {} via {}",
+                                            SocketAddrV4::new(ip, crate::netbird::PORT),
+                                            route.description()
+                                        );
                                     } else {
                                         let mapped_addr = AddrMangle::decode(&rr.socket_addr);
                                         log::info!("Direct mapped TCP connection to {mapped_addr} (UPnP or PCP)");
@@ -617,17 +635,11 @@ impl Client {
                                 Ok(Err(err)) => log::debug!("Mapped TCP connection failed: {err}"),
                                 Err(err) => log::debug!("Mapped TCP connection timed out: {err}"),
                             }
-                            drop(socket);
-                            return Self::retry_direct_connection(
-                                peer,
-                                key,
-                                token,
-                                conn_type,
-                                interface,
-                                rendezvous_server,
+                            retry = Some((
                                 netbird_offer.is_some() && offer_port_mapping,
-                            )
-                            .await;
+                                next_netbird_route,
+                            ));
+                            break;
                         }
                         log::info!(
                             "relay requested from peer, time used: {:?}, relay_server: {}",
@@ -685,6 +697,23 @@ impl Client {
             }
         }
         drop(socket);
+        if let Some((try_port_mapping, route)) = retry {
+            if route.is_some() {
+                // The gateway needs a fresh offer signed for its own overlay IP.
+                log::debug!("Local NetBird connection unavailable, trying NetBird gateway");
+            }
+            return Self::retry_direct_connection(
+                peer,
+                key,
+                token,
+                conn_type,
+                interface,
+                rendezvous_server,
+                try_port_mapping,
+                route,
+            )
+            .await;
+        }
         if peer_addr.port() == 0 {
             bail!("Failed to connect via rendezvous server");
         }
@@ -734,6 +763,7 @@ impl Client {
         interface: impl Interface,
         rendezvous_server: String,
         try_port_mapping: bool,
+        netbird_route: Option<crate::netbird::Route>,
     ) -> BoxFuture<'static, ResultType<ConnectionAttempt>> {
         Self::_start_inner(
             peer,
@@ -747,7 +777,7 @@ impl Client {
             Vec::new(),
             true,
             try_port_mapping,
-            None,
+            [netbird_route, None],
         )
         .boxed()
     }

@@ -114,21 +114,36 @@ pub(crate) enum Route {
 }
 
 impl Route {
-    pub(crate) async fn select() -> Option<Self> {
+    pub(crate) async fn candidates() -> [Option<Self>; 2] {
         if !cfg!(windows) {
-            return None;
+            return [None, None];
         }
         let configured = LocalConfig::get_option_from_file(GATEWAY_OPTION);
-        let configured = configured.trim();
-        if !configured.is_empty() {
-            let ip = configured.parse::<Ipv4Addr>().ok()?;
-            return in_netbird_subnet(ip).then_some(Self::Gateway(ip));
-        }
-        tokio::time::timeout(std::time::Duration::from_millis(300), local_ip())
+        let local = tokio::time::timeout(std::time::Duration::from_millis(300), local_ip())
             .await
             .ok()
-            .flatten()
-            .map(Self::Adapter)
+            .flatten();
+        Self::ordered(local, &configured)
+    }
+
+    fn ordered(local: Option<Ipv4Addr>, configured: &str) -> [Option<Self>; 2] {
+        let gateway = configured
+            .trim()
+            .parse::<Ipv4Addr>()
+            .ok()
+            .filter(|&ip| in_netbird_subnet(ip) && Some(ip) != local)
+            .map(Self::Gateway);
+        match local {
+            Some(ip) => [Some(Self::Adapter(ip)), gateway],
+            None => [gateway, None],
+        }
+    }
+
+    pub(crate) fn description(self) -> &'static str {
+        match self {
+            Self::Adapter(_) => "local NetBird adapter",
+            Self::Gateway(_) => "NetBird gateway",
+        }
     }
 
     fn bind_address(self) -> Option<SocketAddrV4> {
@@ -154,6 +169,13 @@ impl Route {
         let socket = TcpSocket::new_v4()?;
         if let Some(local) = self.bind_address() {
             socket.bind(local.into())?;
+        }
+        #[cfg(windows)]
+        if matches!(self, Self::Gateway(_)) {
+            let index = tokio::task::spawn_blocking(move || adapter::gateway_interface(peer))
+                .await?
+                .ok_or_else(|| anyhow!("No LAN route to NetBird peer {peer}"))?;
+            adapter::set_outgoing_interface(&socket, index)?;
         }
         let mut stream = socket.connect(SocketAddrV4::new(peer, PORT).into()).await?;
         stream.set_nodelay(true)?;
@@ -358,6 +380,27 @@ mod listener {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prefers_local_adapter_and_retains_gateway_as_fallback() {
+        let adapter = Ipv4Addr::new(100, 126, 20, 2);
+        let gateway = Ipv4Addr::new(100, 126, 20, 1);
+        assert!(matches!(
+            Route::ordered(Some(adapter), "100.126.20.1"),
+            [Some(Route::Adapter(local)), Some(Route::Gateway(fallback))]
+                if local == adapter && fallback == gateway
+        ));
+        assert!(matches!(
+            Route::ordered(None, "100.126.20.1"),
+            [Some(Route::Gateway(ip)), None] if ip == gateway
+        ));
+        for configured in ["", "192.168.0.10", "100.126.20.2"] {
+            assert!(matches!(
+                Route::ordered(Some(adapter), configured),
+                [Some(Route::Adapter(ip)), None] if ip == adapter
+            ));
+        }
+    }
 
     #[test]
     fn routed_connection_advertises_gateway_without_binding_to_it() {

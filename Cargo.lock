@@ -7312,7 +7312,7 @@ dependencies = [
 
 [[package]]
 name = "rustdesk"
-version = "1.4.9-33"
+version = "1.4.9-34"
 dependencies = [
  "android-wakelock",
  "android_logger",
@@ -7426,7 +7426,7 @@ dependencies = [
 
 [[package]]
 name = "rustdesk-portable-packer"
-version = "1.4.9-33"
+version = "1.4.9-34"
 dependencies = [
  "brotli",
  "dirs 5.0.1",

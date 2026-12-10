@@ -10,6 +10,8 @@ use uuid::Uuid;
 // In PunchHoleRequest and PunchHole, -1 advertises support for a mapped TCP offer.
 pub(crate) const TCP_OFFER_SUPPORTED: i32 = -1;
 pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
+#[cfg(windows)]
+const DEFAULT_MAPPING_PORT: u16 = 48000;
 
 fn is_public_ipv4(ip: Ipv4Addr) -> bool {
     !matches!(
@@ -59,11 +61,13 @@ mod mapping {
             tokio::{search_gateway, Tokio},
             Gateway,
         },
+        AddPortError,
         PortMappingProtocol::TCP,
         SearchOptions,
     };
     use std::{
         future::Future,
+        io,
         net::{IpAddr, SocketAddrV4},
     };
     use tokio::{
@@ -165,7 +169,14 @@ mod mapping {
             let lease = timeout(ROUTER_TIMEOUT, async {
                 let client = pcp::Client::connect(local_addr).await?;
                 let requested_at = Instant::now();
-                let Some((external_addr, duration)) = client.map(None, MAPPING_LEASE).await? else {
+                let requested_port = if local_addr.port() == DEFAULT_MAPPING_PORT {
+                    DEFAULT_MAPPING_PORT
+                } else {
+                    0
+                };
+                let requested = SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, requested_port);
+                let Some((external_addr, duration)) = client.map(requested, MAPPING_LEASE).await?
+                else {
                     bail!("PCP MAP did not grant a lease");
                 };
                 Ok(Self::new(
@@ -198,9 +209,7 @@ mod mapping {
                     bail!("The UPnP gateway does not have a public IPv4 address");
                 }
                 let requested_at = Instant::now();
-                let external_port = gateway
-                    .add_any_port(TCP, local_addr.into(), MAPPING_LEASE, MAPPING_DESCRIPTION)
-                    .await?;
+                let external_port = Self::map_upnp_port(&gateway, local_addr).await?;
                 Ok(Self::new(
                     Router::Upnp(gateway),
                     SocketAddrV4::new(external_ip, external_port),
@@ -209,6 +218,31 @@ mod mapping {
                 ))
             })
             .await?
+        }
+
+        async fn map_upnp_port(
+            gateway: &Gateway<Tokio>,
+            local_addr: SocketAddrV4,
+        ) -> ResultType<u16> {
+            if local_addr.port() == DEFAULT_MAPPING_PORT {
+                match gateway
+                    .add_port(
+                        TCP,
+                        DEFAULT_MAPPING_PORT,
+                        local_addr.into(),
+                        MAPPING_LEASE,
+                        MAPPING_DESCRIPTION,
+                    )
+                    .await
+                {
+                    Ok(()) => return Ok(DEFAULT_MAPPING_PORT),
+                    Err(AddPortError::PortInUse) => {}
+                    Err(err) => return Err(err.into()),
+                }
+            }
+            Ok(gateway
+                .add_any_port(TCP, local_addr.into(), MAPPING_LEASE, MAPPING_DESCRIPTION)
+                .await?)
         }
 
         fn method(&self) -> &'static str {
@@ -238,7 +272,7 @@ mod mapping {
                     Ok((self.external_addr, LEASE_DURATION))
                 }
                 Router::Pcp(client) => client
-                    .map(Some(self.external_addr), MAPPING_LEASE)
+                    .map(self.external_addr, MAPPING_LEASE)
                     .await?
                     .ok_or_else(|| hbb_common::anyhow::anyhow!("PCP MAP did not renew the lease")),
             }
@@ -288,7 +322,7 @@ mod mapping {
                         gateway.remove_port(TCP, self.external_addr.port()).await?
                     }
                     Router::Pcp(client) => {
-                        client.map(Some(self.external_addr), 0).await?;
+                        client.map(self.external_addr, 0).await?;
                     }
                 }
                 Ok::<_, hbb_common::anyhow::Error>(())
@@ -319,14 +353,17 @@ mod mapping {
             let SocketAddr::V4(local_addr) = try_into_v4(local_addr) else {
                 bail!("Port mapping requires an IPv4 route to the ID server");
             };
-            let listener = TcpListener::bind(SocketAddrV4::new(*local_addr.ip(), 0)).await?;
+            let listener =
+                bind_mapping_listener(SocketAddrV4::new(*local_addr.ip(), DEFAULT_MAPPING_PORT))
+                    .await?;
             let SocketAddr::V4(local_addr) = listener.local_addr()? else {
                 bail!("Port mapping requires an IPv4 listener");
             };
             let lease = Lease::open(local_addr).await?;
             log::info!(
-                "{} opened TCP mapping on external port {}",
+                "{} opened TCP mapping from local port {} to external port {}",
                 lease.method(),
+                local_addr.port(),
                 lease.port()
             );
             Ok(Self {
@@ -386,7 +423,6 @@ mod mapping {
                         mut lease,
                         pending,
                     } = self;
-                    drop(listener);
                     drop(pending);
                     log::info!("Accepted mapped TCP connection via {}", lease.method());
                     tokio::select! {
@@ -398,6 +434,8 @@ mod mapping {
                         _ = lease.keep_alive(local_addr) => {}
                     }
                     lease.close().await;
+                    // Reserve the local port until its lease is removed.
+                    drop(listener);
                 }
                 Err(err) => {
                     log::debug!("No connection to {} mapping: {err}", self.lease.method());
@@ -405,6 +443,31 @@ mod mapping {
                 }
             }
         }
+    }
+
+    async fn bind_mapping_listener(preferred: SocketAddrV4) -> io::Result<TcpListener> {
+        match TcpListener::bind(preferred).await {
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    io::ErrorKind::AddrInUse | io::ErrorKind::PermissionDenied
+                ) =>
+            {
+                TcpListener::bind(SocketAddrV4::new(*preferred.ip(), 0)).await
+            }
+            result => result,
+        }
+    }
+
+    #[cfg(test)]
+    #[tokio::test]
+    async fn mapping_listener_falls_back_when_preferred_port_is_occupied() {
+        let occupied = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let SocketAddr::V4(preferred) = occupied.local_addr().unwrap() else {
+            panic!("Expected an IPv4 listener");
+        };
+        let fallback = bind_mapping_listener(preferred).await.unwrap();
+        assert_ne!(fallback.local_addr().unwrap().port(), preferred.port());
     }
 }
 

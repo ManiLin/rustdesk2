@@ -47,7 +47,7 @@ impl Client {
 
     pub(super) async fn map(
         &self,
-        requested: Option<SocketAddrV4>,
+        requested: SocketAddrV4,
         lifetime: u32,
     ) -> ResultType<Option<(SocketAddrV4, Duration)>> {
         let mut request = [0; MAP_SIZE];
@@ -58,10 +58,8 @@ impl Client {
         request[24..36].copy_from_slice(&self.nonce);
         request[36] = TCP;
         request[40..42].copy_from_slice(&self.local.port().to_be_bytes());
-        if let Some(requested) = requested {
-            request[42..44].copy_from_slice(&requested.port().to_be_bytes());
-            request[44..60].copy_from_slice(&requested.ip().to_ipv6_mapped().octets());
-        }
+        request[42..44].copy_from_slice(&requested.port().to_be_bytes());
+        request[44..60].copy_from_slice(&requested.ip().to_ipv6_mapped().octets());
         self.socket.send(&request).await?;
 
         let mut reply = [0; MAX_MESSAGE_SIZE + 1];
@@ -111,6 +109,7 @@ impl Client {
 mod tests {
     use super::*;
     use hbb_common::tokio::{self, time::timeout};
+    use std::net::Ipv4Addr;
 
     #[tokio::test]
     async fn map_ignores_wrong_nonce_and_uses_same_nonce_for_removal() {
@@ -119,7 +118,7 @@ mod tests {
         socket.connect(router.local_addr().unwrap()).await.unwrap();
         let client = Client {
             socket,
-            local: "127.0.0.1:42000".parse().unwrap(),
+            local: "127.0.0.1:48000".parse().unwrap(),
             nonce: [17; 12],
         };
         let external: SocketAddrV4 = "192.0.2.1:43000".parse().unwrap();
@@ -132,6 +131,14 @@ mod tests {
             assert_eq!(&request[24..36], &client.nonce);
             assert_eq!(request[36], TCP);
             assert_eq!(&request[40..42], &client.local.port().to_be_bytes());
+            assert_eq!(
+                u16::from_be_bytes(request[42..44].try_into().unwrap()),
+                48000
+            );
+            assert_eq!(
+                &request[44..60],
+                &Ipv4Addr::UNSPECIFIED.to_ipv6_mapped().octets()
+            );
 
             let mut response = [0; MAP_SIZE];
             response[..2].copy_from_slice(&[VERSION, MAP_RESPONSE]);
@@ -152,9 +159,10 @@ mod tests {
             router.send_to(&response, from).await.unwrap();
         };
         let use_mapping = async {
-            let granted = client.map(None, 120).await.unwrap();
+            let requested = SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 48000);
+            let granted = client.map(requested, 120).await.unwrap();
             assert_eq!(granted, Some((external, Duration::from_secs(30))));
-            assert_eq!(client.map(Some(external), 0).await.unwrap(), None);
+            assert_eq!(client.map(external, 0).await.unwrap(), None);
         };
         timeout(Duration::from_secs(2), async {
             tokio::join!(exchange, use_mapping);

@@ -1,8 +1,10 @@
 #[cfg(windows)]
-use hbb_common::{anyhow::anyhow, config::Config};
+use hbb_common::{
+    anyhow::anyhow,
+    config::{Config, LocalConfig},
+};
 use hbb_common::{
     bail,
-    config::LocalConfig,
     protobuf::{Message, UnknownValueRef},
     rendezvous_proto::RelayResponse,
     sodiumoxide::crypto::sign,
@@ -20,6 +22,7 @@ pub(crate) const PORT: u16 = 49000;
 // RelayResponse. Keep the field number and IPv4 representation in sync with hbbs.
 const ADDRESS_FIELD: u32 = 50126;
 const SIGNED_OFFER_FIELD: u32 = 50127;
+#[cfg(windows)]
 const GATEWAY_OPTION: &str = "netbird-gateway-ip";
 
 fn in_netbird_subnet(ip: Ipv4Addr) -> bool {
@@ -114,23 +117,34 @@ pub(crate) enum Route {
 }
 
 impl Route {
+    #[cfg(windows)]
     pub(crate) async fn candidates() -> [Option<Self>; 2] {
-        if !cfg!(windows) {
-            return [None, None];
-        }
-        let configured = LocalConfig::get_option_from_file(GATEWAY_OPTION);
-        let local = tokio::time::timeout(std::time::Duration::from_millis(300), local_ip())
-            .await
-            .ok()
-            .flatten();
-        Self::ordered(local, &configured)
+        let manual = LocalConfig::get_option_from_file(GATEWAY_OPTION);
+        let detect_local = tokio::time::timeout(std::time::Duration::from_millis(300), local_ip());
+        let (local, portal) = tokio::join!(
+            detect_local,
+            tokio::time::timeout(
+                std::time::Duration::from_secs(2),
+                crate::inventory_sync::lookup_netbird_gateway(),
+            )
+        );
+        Self::ordered(local.ok().flatten(), portal.ok().flatten(), &manual)
     }
 
-    fn ordered(local: Option<Ipv4Addr>, configured: &str) -> [Option<Self>; 2] {
-        let gateway = configured
-            .trim()
-            .parse::<Ipv4Addr>()
-            .ok()
+    #[cfg(not(windows))]
+    pub(crate) async fn candidates() -> [Option<Self>; 2] {
+        [None, None]
+    }
+
+    #[cfg(any(windows, test))]
+    fn ordered(
+        local: Option<Ipv4Addr>,
+        portal: Option<Ipv4Addr>,
+        manual: &str,
+    ) -> [Option<Self>; 2] {
+        let gateway = portal
+            .filter(|&ip| in_netbird_subnet(ip))
+            .or_else(|| manual.trim().parse::<Ipv4Addr>().ok())
             .filter(|&ip| in_netbird_subnet(ip) && Some(ip) != local)
             .map(Self::Gateway);
         match local {
@@ -386,17 +400,17 @@ mod tests {
         let adapter = Ipv4Addr::new(100, 126, 20, 2);
         let gateway = Ipv4Addr::new(100, 126, 20, 1);
         assert!(matches!(
-            Route::ordered(Some(adapter), "100.126.20.1"),
+            Route::ordered(Some(adapter), Some(gateway), "100.126.20.4"),
             [Some(Route::Adapter(local)), Some(Route::Gateway(fallback))]
                 if local == adapter && fallback == gateway
         ));
         assert!(matches!(
-            Route::ordered(None, "100.126.20.1"),
+            Route::ordered(None, None, "100.126.20.1"),
             [Some(Route::Gateway(ip)), None] if ip == gateway
         ));
         for configured in ["", "192.168.0.10", "100.126.20.2"] {
             assert!(matches!(
-                Route::ordered(Some(adapter), configured),
+                Route::ordered(Some(adapter), Some(Ipv4Addr::LOCALHOST), configured),
                 [Some(Route::Adapter(ip)), None] if ip == adapter
             ));
         }

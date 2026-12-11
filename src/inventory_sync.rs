@@ -159,15 +159,60 @@ async fn fetch_public_ip() -> Option<String> {
         .timeout(Duration::from_secs(8))
         .build()
         .ok()?;
+    public_ip(&client).await
+}
+
+async fn public_ip(client: &reqwest::Client) -> Option<String> {
     let v: serde_json::Value = client
         .get("https://api.ipify.org?format=json")
         .send()
         .await
         .ok()?
+        .error_for_status()
+        .ok()?
         .json()
         .await
         .ok()?;
     v.get("ip")?.as_str().map(|s| s.to_owned())
+}
+
+#[cfg(windows)]
+pub(crate) async fn lookup_netbird_gateway() -> Option<std::net::Ipv4Addr> {
+    #[derive(serde::Deserialize)]
+    struct GatewayLookup {
+        gateway_ip: Option<std::net::Ipv4Addr>,
+    }
+
+    let report = Config::get_inventory_report_url();
+    let (base, _) = report.split_once("/api/v1/report")?;
+    let url = format!("{}/api/v1/netbird/gateway", base.trim_end_matches('/'));
+    let token = Config::get_option(keys::OPTION_INVENTORY_REPORT_TOKEN);
+    let token = if token.is_empty() {
+        config::DEFAULT_INVENTORY_REPORT_TOKEN
+    } else {
+        &token
+    };
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .ok()?;
+    let ip = public_ip(&client)
+        .await?
+        .parse::<std::net::Ipv4Addr>()
+        .ok()?;
+    client
+        .get(url)
+        .query(&[("public_ip", ip)])
+        .bearer_auth(token)
+        .send()
+        .await
+        .ok()?
+        .error_for_status()
+        .ok()?
+        .json::<GatewayLookup>()
+        .await
+        .ok()?
+        .gateway_ip
 }
 
 fn guess_local_ipv4() -> Option<String> {

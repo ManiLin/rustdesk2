@@ -193,6 +193,7 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Allow PCP for incoming P2P connections", "Разрешить PCP для входящих P2P-подключений"),
         ("NetBird gateway IP", "NetBird-IP шлюза"),
         ("Leave blank to detect NetBird automatically.", "Оставьте поле пустым для автоматического поиска NetBird."),
+        ("The portal selects the gateway by public IP. This address is a fallback.", "Портал выбирает шлюз по внешнему IP. Указанный здесь адрес используется как запасной."),
         ("Enter an IPv4 address in 100.126.0.0/16.", "Введите IPv4-адрес из сети 100.126.0.0/16."),
         ("Rename", "Переименовать"),
         ("Space", "Место"),

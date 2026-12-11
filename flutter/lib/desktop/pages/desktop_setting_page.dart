@@ -1664,7 +1664,7 @@ class _NetworkState extends State<_Network> with AutomaticKeepAliveClientMixin {
             decoration: InputDecoration(
               hintText: '100.126.x.x',
               helperText:
-                  translate('Leave blank to detect NetBird automatically.'),
+                  translate('The portal selects the gateway by public IP. This address is a fallback.'),
               errorText: error,
             ),
             onChanged: (input) => value = input,

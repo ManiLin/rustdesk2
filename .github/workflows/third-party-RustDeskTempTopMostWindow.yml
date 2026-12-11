@@ -40,9 +40,12 @@ jobs:
         fail-fast: false
     env:
       build_output_dir: RustDeskTempTopMostWindow/WindowInjection/${{ inputs.platform }}/${{ inputs.configuration }}
+      HOST_TOOL_ARCH: ${{ inputs.platform == 'ARM64' && 'arm64' || 'x64' }}
     steps:
       - name: Add MSBuild to PATH
         uses: microsoft/setup-msbuild@6fb02220983dee41ce7ae257b6f4d8f9bf5ed4ce # v2
+        with:
+          msbuild-architecture: ${{ env.HOST_TOOL_ARCH }}
 
       - name: Download the source code
         run: |
@@ -51,12 +54,12 @@ jobs:
       - name: Build the project
         run: |
           cd RustDeskTempTopMostWindow && git checkout ecd8d6a139eee76845ea66423fb739af450fda90
-          msbuild ${{ env.project_path }} -p:Configuration=${{ inputs.configuration }} -p:Platform=${{ inputs.platform }} /p:TargetVersion=${{ inputs.target_version }}
+          msbuild ${{ env.project_path }} -p:Configuration=${{ inputs.configuration }} -p:Platform=${{ inputs.platform }} /p:TargetVersion=${{ inputs.target_version }} "/p:PreferredToolArchitecture=$env:HOST_TOOL_ARCH"
 
       - name: Archive build artifacts
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: ${{ inputs.upload-artifact }}
         with:
-            name: ${{ inputs.artifact-prefix }}topmostwindow-artifacts
+            name: ${{ inputs.artifact-prefix }}topmostwindow-artifacts-${{ inputs.platform == 'ARM64' && 'arm64' || 'x64' }}
             path: |
               ./${{ env.build_output_dir }}/WindowInjection.dll

@@ -715,8 +715,7 @@ class _AddressBookState extends State<AddressBook> {
                               labelText: stateGlobal.isPortrait.isFalse
                                   ? null
                                   : translate('ID'),
-                              errorText: errorMsg,
-                              errorMaxLines: 5),
+                              errorText: errorMsg),
                         ).workaroundFreezeLinuxMint())),
                 row(
                   label: Text(

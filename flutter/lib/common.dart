@@ -399,6 +399,11 @@ class MyTheme {
     }),
   );
 
+  static const _inputDecorationTheme = InputDecorationTheme(
+    helperMaxLines: 8,
+    errorMaxLines: 8,
+  );
+
   static ThemeData lightTheme = ThemeData(
     // https://stackoverflow.com/questions/77537315/after-upgrading-to-flutter-3-16-the-app-bar-background-color-button-size-and
     useMaterial3: false,
@@ -424,7 +429,7 @@ class MyTheme {
     ),
     scrollbarTheme: scrollbarTheme,
     inputDecorationTheme: isDesktop
-        ? InputDecorationTheme(
+        ? _inputDecorationTheme.copyWith(
             fillColor: Colors.white,
             filled: true,
             isDense: true,
@@ -433,7 +438,7 @@ class MyTheme {
               borderSide: BorderSide(color: outlineVariantLight),
             ),
           )
-        : null,
+        : _inputDecorationTheme,
     textTheme: const TextTheme(
         titleLarge: TextStyle(fontSize: 19, color: Colors.black87),
         titleSmall: TextStyle(fontSize: 14, color: Colors.black87),
@@ -525,7 +530,7 @@ class MyTheme {
     ),
     scrollbarTheme: scrollbarThemeDark,
     inputDecorationTheme: (isDesktop || isWebDesktop)
-        ? InputDecorationTheme(
+        ? _inputDecorationTheme.copyWith(
             fillColor: surfaceContainerLowestDark,
             filled: true,
             isDense: true,
@@ -534,7 +539,7 @@ class MyTheme {
               borderSide: BorderSide(color: outlineVariantDark),
             ),
           )
-        : null,
+        : _inputDecorationTheme,
     textTheme: const TextTheme(
       titleLarge: TextStyle(fontSize: 19),
       titleSmall: TextStyle(fontSize: 14),

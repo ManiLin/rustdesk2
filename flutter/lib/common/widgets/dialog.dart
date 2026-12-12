@@ -429,7 +429,6 @@ class DialogTextField extends StatelessWidget {
                   prefixIcon: prefixIcon,
                   suffixIcon: suffixIcon,
                   helperText: helperText,
-                  helperMaxLines: 8,
                 ),
                 controller: controller,
                 focusNode: focusNode,

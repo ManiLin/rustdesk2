@@ -374,7 +374,8 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
               selectedTab.value = tab.key;
             },
             child: Container(
-              height: _kTabHeight,
+              constraints: const BoxConstraints(minHeight: _kTabHeight),
+              padding: const EdgeInsets.only(top: 6, right: 10, bottom: 6),
               decoration: BoxDecoration(
                 color: selected
                     ? MyTheme.tabbar(context).selectedTabBackgroundColor
@@ -398,7 +399,6 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
                 Expanded(
                   child: Text(
                     translate(tab.label),
-                    overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                         fontWeight:
                             selected ? FontWeight.w700 : FontWeight.w500,
@@ -1663,8 +1663,8 @@ class _NetworkState extends State<_Network> with AutomaticKeepAliveClientMixin {
             autofocus: true,
             decoration: InputDecoration(
               hintText: '100.126.x.x',
-              helperText:
-                  translate('The portal selects the gateway by public IP. This address is a fallback.'),
+              helperText: translate(
+                  'The portal selects the gateway by public IP. This address is a fallback.'),
               errorText: error,
             ),
             onChanged: (input) => value = input,
@@ -3211,7 +3211,6 @@ void changeSocks5Proxy() async {
                       labelText: isMobile ? translate('Server') : null,
                       helperText:
                           isMobile ? translate("default_proxy_tip") : null,
-                      helperMaxLines: isMobile ? 3 : null,
                     ),
                     controller: proxyController,
                     autofocus: true,

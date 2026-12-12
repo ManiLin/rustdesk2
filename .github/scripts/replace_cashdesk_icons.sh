@@ -30,7 +30,7 @@ if [ -f "$RUNNER_RC" ]; then
   # Use perl for portability: BSD sed (macOS) and GNU sed (Linux) disagree on
   # the -i in-place form, but perl -i is identical everywhere runners run.
   # FileDescription is what Windows Task Manager shows as the process name.
-  perl -i -pe \
+  perl -pi \
     -e "s/VALUE \"FileDescription\", \"[^\"]*\"/VALUE \"FileDescription\", \"${APP_NAME}\"/g;" \
     -e "s/VALUE \"InternalName\", \"[^\"]*\"/VALUE \"InternalName\", \"${EXE_BASE}\"/g;" \
     -e "s/VALUE \"OriginalFilename\", \"[^\"]*\"/VALUE \"OriginalFilename\", \"${EXE_BASE}.exe\"/g;" \
@@ -44,7 +44,7 @@ fi
 # Linux desktop file branding
 DESKTOP_FILE="$ROOT/res/rustdesk.desktop"
 if [ -f "$DESKTOP_FILE" ]; then
-  perl -i -pe \
+  perl -pi \
     -e "s/^Name=.*$/Name=${APP_NAME}/g;" \
     -e "s/^GenericName=.*$/GenericName=${APP_NAME} Remote Desktop/g;" \
     -e "s/^Comment=.*$/Comment=${APP_NAME} Remote Desktop/g;" \
@@ -55,7 +55,7 @@ fi
 # Linux systemd service branding
 SERVICE_FILE="$ROOT/res/rustdesk.service"
 if [ -f "$SERVICE_FILE" ]; then
-  perl -i -pe \
+  perl -pi \
     -e "s/^Description=.*$/Description=${APP_NAME}/g;" \
     "$SERVICE_FILE"
   echo "Patched $SERVICE_FILE -> Description=${APP_NAME}"

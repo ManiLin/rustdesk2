@@ -3,8 +3,6 @@
 #
 # Required secrets:
 #   WORKFLOW_PUSH_TOKEN — PAT with "repo" + "workflow" scopes (allows pushing .github/workflows).
-#   Falls back to github.token, but github.token cannot update workflow files even with
-#   workflows: write on some repository configurations, so a PAT is strongly preferred.
 
 name: Bump build number after successful build
 
@@ -19,8 +17,7 @@ on:
       - master
 
 permissions:
-  contents: write
-  workflows: write
+  contents: read
 
 concurrency:
   group: bump-build-metadata
@@ -34,12 +31,21 @@ jobs:
       github.event.workflow_run.event != 'pull_request'
     runs-on: ubuntu-latest
     steps:
+      - name: Check workflow push token
+        env:
+          WORKFLOW_PUSH_TOKEN: ${{ secrets.WORKFLOW_PUSH_TOKEN }}
+        run: |
+          if [[ -z "$WORKFLOW_PUSH_TOKEN" ]]; then
+            echo '::error::Set WORKFLOW_PUSH_TOKEN with permission to push workflow files.'
+            exit 1
+          fi
+
       - name: Checkout
         uses: actions/checkout@v4
         with:
           ref: master
           fetch-depth: 0
-          token: ${{ secrets.WORKFLOW_PUSH_TOKEN || github.token }}
+          token: ${{ secrets.WORKFLOW_PUSH_TOKEN }}
 
       - name: Bump +build.N
         run: python3 .github/scripts/bump_build_metadata.py

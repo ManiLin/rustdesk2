@@ -38,4 +38,6 @@ pub struct Cursor {
     pub argb: u32,
     pub btns: i32,
     pub text: String,
+    #[serde(default)]
+    temporary: bool,
 }

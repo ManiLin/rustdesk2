@@ -28,6 +28,23 @@ use winapi::{
 
 /// How often the overlay re-asserts its topmost position.
 const TOPMOST_INTERVAL: Duration = Duration::from_millis(400);
+const TEMPORARY_CURSOR_TIMEOUT: Duration = Duration::from_secs(1);
+
+struct VisibleCursor {
+    cursor: Cursor,
+    expires_at: Option<Instant>,
+}
+
+impl VisibleCursor {
+    fn new(cursor: Cursor, now: Instant) -> Self {
+        let expires_at = cursor.temporary.then(|| now + TEMPORARY_CURSOR_TIMEOUT);
+        Self { cursor, expires_at }
+    }
+
+    fn is_visible(&self, now: Instant) -> bool {
+        self.expires_at.map_or(true, |deadline| now < deadline)
+    }
+}
 
 pub(super) fn create_event_loop() -> ResultType<()> {
     let face = match create_font_face() {
@@ -86,7 +103,7 @@ pub(super) fn create_event_loop() -> ResultType<()> {
     let hwnd: HWND = window.hwnd() as _;
     let mut last_topmost = Instant::now();
     let mut ripples: Vec<Ripple> = Vec::new();
-    let mut last_cursors: HashMap<String, Cursor> = HashMap::new();
+    let mut last_cursors: HashMap<String, VisibleCursor> = HashMap::new();
     let mut resized = final_size.is_none();
 
     event_loop.run(move |event, _, control_flow| {
@@ -162,7 +179,9 @@ pub(super) fn create_event_loop() -> ResultType<()> {
                     }
                 }
 
-                for cursor in last_cursors.values() {
+                let now = Instant::now();
+                last_cursors.retain(|_, cursor| cursor.is_visible(now));
+                for VisibleCursor { cursor, .. } in last_cursors.values() {
                     let (x, y) = (cursor.x, cursor.y);
                     let size = 1.1f32;
 
@@ -263,14 +282,52 @@ pub(super) fn create_event_loop() -> ResultType<()> {
                             start_time: Instant::now(),
                         });
                     }
-                    last_cursors.insert(k, cursor);
+                    last_cursors.insert(k, VisibleCursor::new(cursor, Instant::now()));
+                }
+                CustomEvent::Clear => {
+                    last_cursors.remove(&k);
                 }
                 CustomEvent::Exit => {
                     *control_flow = ControlFlow::Exit;
                 }
-                _ => {}
             },
             _ => (),
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cursor(temporary: bool) -> Cursor {
+        Cursor {
+            x: 10.0,
+            y: 20.0,
+            argb: 0xff0000ff,
+            btns: 0,
+            text: String::new(),
+            temporary,
+        }
+    }
+
+    #[test]
+    fn temporary_cursor_expires_one_second_after_its_latest_update() {
+        let start = Instant::now();
+        let mut displayed = VisibleCursor::new(cursor(true), start);
+        assert!(displayed.is_visible(start + Duration::from_millis(999)));
+        assert!(!displayed.is_visible(start + Duration::from_secs(1)));
+
+        let update = start + Duration::from_millis(500);
+        displayed = VisibleCursor::new(cursor(true), update);
+        assert!(displayed.is_visible(start + Duration::from_secs(1)));
+        assert!(!displayed.is_visible(update + Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn explicitly_shared_cursor_has_no_idle_deadline() {
+        let start = Instant::now();
+        let displayed = VisibleCursor::new(cursor(false), start);
+        assert!(displayed.is_visible(start + Duration::from_secs(60)));
+    }
 }

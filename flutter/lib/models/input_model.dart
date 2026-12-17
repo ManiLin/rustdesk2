@@ -1832,7 +1832,6 @@ class InputModel {
         type = kMouseEventTypeUp;
         break;
       case _kMouseEventMove:
-        _pointerMovedAfterEnter = true;
         isMove = true;
         break;
       default:
@@ -1859,6 +1858,9 @@ class InputModel {
     );
     if (pos == null) {
       return null;
+    }
+    if (isMove) {
+      _pointerMovedAfterEnter = true;
     }
     if (type != '') {
       evt['x'] = '0';
@@ -2009,24 +2011,43 @@ class InputModel {
     var nearBottom = (canvas.size.height - y) < nearThr;
     final imageWidth = rect.width * canvas.scale;
     final imageHeight = rect.height * canvas.scale;
-    if (canvas.scrollStyle != ScrollStyle.scrollauto) {
-      x += imageWidth * canvas.scrollX;
-      y += imageHeight * canvas.scrollY;
+    final imageLeft = canvas.scrollStyle == ScrollStyle.scrollauto
+        ? canvas.x
+        : max(0.0, (canvas.size.width - imageWidth) / 2) -
+            imageWidth * canvas.scrollX;
+    final imageTop = canvas.scrollStyle == ScrollStyle.scrollauto
+        ? canvas.y
+        : max(0.0, (canvas.size.height - imageHeight) / 2) -
+            imageHeight * canvas.scrollY;
 
-      // boxed size is a center widget
-      if (canvas.size.width > imageWidth) {
-        x -= ((canvas.size.width - imageWidth) / 2);
+    // Test the image bounds before edge snapping. Keep button releases on the
+    // existing path so a drag can end in the padding.
+    if ((isDesktop || isWebDesktop) &&
+        kind == kPointerEventKindMouse &&
+        evtType != kMouseEventTypeUp) {
+      final imageBounds =
+          Rect.fromLTWH(imageLeft, imageTop, imageWidth, imageHeight);
+      if (onExit) {
+        // Only snap on exit if the nearest point of the viewport touches the
+        // image. An exit through padding should not move the remote cursor.
+        if (canvas.size.isEmpty) return null;
+        final exitX = x.clamp(0.0, canvas.size.width);
+        final exitY = y.clamp(0.0, canvas.size.height);
+        if (exitX < imageBounds.left ||
+            (imageBounds.right < canvas.size.width &&
+                exitX >= imageBounds.right) ||
+            exitY < imageBounds.top ||
+            (imageBounds.bottom < canvas.size.height &&
+                exitY >= imageBounds.bottom)) {
+          return null;
+        }
+      } else if (!imageBounds.contains(Offset(x, y))) {
+        return null;
       }
-      if (canvas.size.height > imageHeight) {
-        y -= ((canvas.size.height - imageHeight) / 2);
-      }
-    } else {
-      x -= canvas.x;
-      y -= canvas.y;
     }
 
-    x /= canvas.scale;
-    y /= canvas.scale;
+    x = (x - imageLeft) / canvas.scale;
+    y = (y - imageTop) / canvas.scale;
     if (canvas.scale > 0 && canvas.scale < 1) {
       final step = 1.0 / canvas.scale - 1;
       if (nearRight) {

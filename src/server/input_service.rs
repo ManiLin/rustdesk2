@@ -509,12 +509,6 @@ fn local_mouse_has_priority() -> bool {
     active_at != 0 && get_time() - active_at < LOCAL_MOUSE_PRIORITY_MS
 }
 
-// conn id -> whether the overlay of the remote pointer is currently shown.
-#[cfg(windows)]
-lazy_static::lazy_static! {
-    static ref REMOTE_POINTER_OVERLAYS: std::sync::Mutex<std::collections::HashMap<i32, bool>> = Default::default();
-}
-
 // The overlay is a transparent window, which needs desktop composition. It is always on in
 // Windows 8 and later, but Windows 7 may run without Aero (e.g. the Basic theme).
 #[cfg(windows)]
@@ -526,36 +520,6 @@ fn is_remote_pointer_overlay_supported() -> bool {
     unsafe { winapi::um::dwmapi::DwmIsCompositionEnabled(&mut enabled) == 0 && enabled != 0 }
 }
 
-#[cfg(windows)]
-fn show_remote_pointer_overlay(conn: i32) {
-    if !is_remote_pointer_overlay_supported() {
-        return;
-    }
-    let Ok(mut overlays) = REMOTE_POINTER_OVERLAYS.lock() else {
-        return;
-    };
-    let shown = overlays.entry(conn).or_insert_with(|| {
-        whiteboard::register_whiteboard(whiteboard::get_key_cursor(conn));
-        false
-    });
-    *shown = true;
-}
-
-#[cfg(windows)]
-fn hide_remote_pointer_overlay(conn: i32) {
-    let Ok(mut overlays) = REMOTE_POINTER_OVERLAYS.lock() else {
-        return;
-    };
-    if let Some(shown) = overlays.get_mut(&conn) {
-        if *shown {
-            *shown = false;
-            whiteboard::update_whiteboard(
-                whiteboard::get_key_cursor(conn),
-                whiteboard::CustomEvent::Clear,
-            );
-        }
-    }
-}
 // Actual diff of (x,y) is (1,1) here. But 5 may be tolerant.
 const MOUSE_ACTIVE_DISTANCE: i32 = 5;
 
@@ -1115,24 +1079,28 @@ pub fn handle_mouse_(
     // Button releases always go through, so a remote drag can't leave a button stuck.
     if simulate && (!local_priority || evt_type == MOUSE_TYPE_UP) {
         handle_mouse_simulation_(evt, conn);
-    }
-    #[cfg(windows)]
-    if local_priority {
-        show_remote_pointer_overlay(conn);
-    } else if simulate {
-        hide_remote_pointer_overlay(conn);
+        #[cfg(windows)]
+        if !local_priority {
+            whiteboard::clear_temporary_cursors();
+        }
     }
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
         #[cfg(windows)]
-        let _show_cursor = _show_cursor || local_priority;
+        let temporary_cursor =
+            local_priority && !_show_cursor && is_remote_pointer_overlay_supported();
+        #[cfg(not(windows))]
+        let temporary_cursor = false;
         // Relative (delta) mouse events do not include absolute coordinates, so
         // whiteboard/cursor rendering must be disabled during relative mode to prevent
         // incorrect cursor/whiteboard updates. We check both is_relative_mouse_active(conn)
         // (connection already in relative mode from prior events) and evt_type (current
         // event is relative) to guard against the first relative event before the flag is set.
-        if _show_cursor && !is_relative_mouse_active(conn) && evt_type != MOUSE_TYPE_MOVE_RELATIVE {
-            handle_mouse_show_cursor_(evt, conn, _username, _argb);
+        if (_show_cursor || temporary_cursor)
+            && !is_relative_mouse_active(conn)
+            && evt_type != MOUSE_TYPE_MOVE_RELATIVE
+        {
+            handle_mouse_show_cursor(evt, conn, _username, _argb, temporary_cursor);
         }
     }
 }
@@ -1309,49 +1277,19 @@ pub fn handle_mouse_simulation_(evt: &MouseEvent, conn: i32) {
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-pub fn handle_mouse_show_cursor_(evt: &MouseEvent, conn: i32, username: String, argb: u32) {
-    let buttons = evt.mask >> 3;
-    let evt_type = evt.mask & MOUSE_TYPE_MASK;
-    match evt_type {
-        MOUSE_TYPE_MOVE => {
-            whiteboard::update_whiteboard(
-                whiteboard::get_key_cursor(conn),
-                whiteboard::CustomEvent::Cursor(whiteboard::Cursor {
-                    x: evt.x as _,
-                    y: evt.y as _,
-                    argb,
-                    btns: 0,
-                    text: username,
-                }),
-            );
-        }
-        MOUSE_TYPE_UP => {
-            if buttons == MOUSE_BUTTON_LEFT {
-                // Some clients intentionally send button events without coordinates.
-                // Fall back to the last known cursor position to avoid jumping to (0, 0).
-                // TODO(protocol): (0, 0) is a valid screen coordinate. Consider using a dedicated
-                // sentinel value (e.g. INVALID_CURSOR_POS) or a protocol-level flag to distinguish
-                // "coordinates not provided" from "coordinates are (0, 0)". Impact is minor since
-                // this only affects whiteboard rendering and clicking exactly at (0, 0) is rare.
-                let (x, y) = if evt.x == 0 && evt.y == 0 {
-                    get_last_input_cursor_pos()
-                } else {
-                    (evt.x, evt.y)
-                };
-                whiteboard::update_whiteboard(
-                    whiteboard::get_key_cursor(conn),
-                    whiteboard::CustomEvent::Cursor(whiteboard::Cursor {
-                        x: x as _,
-                        y: y as _,
-                        argb,
-                        btns: buttons,
-                        text: username,
-                    }),
-                );
-            }
-        }
-        _ => {}
-    }
+fn handle_mouse_show_cursor(
+    evt: &MouseEvent,
+    conn: i32,
+    username: String,
+    argb: u32,
+    temporary: bool,
+) {
+    let buttons = match evt.mask & MOUSE_TYPE_MASK {
+        MOUSE_TYPE_MOVE => 0,
+        MOUSE_TYPE_UP if evt.mask >> 3 == MOUSE_BUTTON_LEFT => MOUSE_BUTTON_LEFT,
+        _ => return,
+    };
+    whiteboard::update_cursor(conn, (evt.x, evt.y), argb, buttons, username, temporary);
 }
 
 #[cfg(target_os = "windows")]

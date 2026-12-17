@@ -160,7 +160,7 @@ fn sam_account_name(username: &str) -> &str {
         .rsplit('\\')
         .next()
         .unwrap_or(username)
-        .rsplit('@')
+        .split('@')
         .next()
         .unwrap_or(username)
 }
@@ -204,18 +204,23 @@ pub fn is_target_ad_domain() -> bool {
 
 /// Display name (FIO) of the user at the active console session, resolved via AD.
 pub fn get_active_user_display_name() -> Option<String> {
+    get_active_ad_user_names().map(|(_, display)| display)
+}
+
+/// Login and display name of the active AD user.
+pub(crate) fn get_active_ad_user_names() -> Option<(String, String)> {
     if !is_target_ad_domain() {
         return None;
     }
     let username = super::get_active_username();
-    if username.is_empty() || username.eq_ignore_ascii_case("SYSTEM") {
+    let account = sam_account_name(&username);
+    if account.is_empty() || account.eq_ignore_ascii_case("SYSTEM") {
         return None;
     }
     let dns_domain = get_computer_dns_domain();
     if dns_domain.is_empty() {
         return None;
     }
-    let account = sam_account_name(&username);
     // `NameSamCompatible` needs the NetBIOS domain (CORP\user); the DNS domain form
     // and UPN are kept as fallbacks for non-standard setups.
     let netbios_domain = get_netbios_domain();
@@ -239,7 +244,7 @@ pub fn get_active_user_display_name() -> Option<String> {
     ));
     for (name, format) in candidates {
         if let Some(display) = translate_to_display(&name, format) {
-            return Some(display);
+            return Some((account.to_owned(), display));
         }
     }
     log::warn!(
@@ -248,11 +253,7 @@ pub fn get_active_user_display_name() -> Option<String> {
         netbios_domain,
         dns_domain
     );
-    if account.is_empty() {
-        None
-    } else {
-        Some(account.to_string())
-    }
+    Some((account.to_owned(), account.to_owned()))
 }
 
 #[cfg(test)]

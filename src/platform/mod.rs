@@ -14,6 +14,14 @@ pub mod win_ad;
 #[cfg(windows)]
 pub use win_ad::{get_active_user_display_name, is_target_ad_domain};
 
+#[cfg(windows)]
+pub(crate) use win_ad::get_active_ad_user_names;
+
+#[cfg(not(windows))]
+pub(crate) fn get_active_ad_user_names() -> Option<(String, String)> {
+    None
+}
+
 #[cfg(not(windows))]
 pub fn is_target_ad_domain() -> bool {
     false

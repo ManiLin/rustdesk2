@@ -2854,10 +2854,13 @@ impl LoginConfigHandler {
                     })
                     .unwrap_or_default();
         }
-        // Peers opened from the corporate AD address book see the operator's
-        // full name (AD displayName) instead of the login.
+        // The temporary remote cursor uses the AD login as its label.
+        let mut my_ad_username = String::new();
         if self.get_option(TNURS_AD_NAME_OPTION) == "Y" {
-            if let Some(name) = crate::platform::get_active_user_display_name() {
+            if let Some((username, name)) = crate::platform::get_active_ad_user_names() {
+                if self.conn_type == ConnType::DEFAULT_CONN {
+                    my_ad_username = username;
+                }
                 display_name = name;
             }
         }
@@ -2906,6 +2909,7 @@ impl LoginConfigHandler {
             .into(),
             hwid,
             avatar,
+            my_ad_username,
             ..Default::default()
         };
         match self.conn_type {

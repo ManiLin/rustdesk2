@@ -2160,16 +2160,21 @@ impl Connection {
         &self,
         msg: MouseEvent,
         conn_id: i32,
-        username: String,
         argb: u32,
         simulate: bool,
         show_cursor: bool,
     ) {
+        // With the persistent cursor disabled, only the temporary cursor uses the label.
+        let username = if !show_cursor && !self.lr.my_ad_username.is_empty() {
+            &self.lr.my_ad_username
+        } else {
+            &self.lr.my_name
+        };
         self.tx_input
             .send(MessageInput::Mouse(InputMouse {
                 msg,
                 conn_id,
-                username,
+                username: username.to_owned(),
                 argb,
                 simulate,
                 show_cursor,
@@ -2858,7 +2863,6 @@ impl Connection {
                         self.input_mouse(
                             me,
                             self.inner.id(),
-                            self.lr.my_name.clone(),
                             self.peer_argb,
                             true,
                             self.show_my_cursor,
@@ -2866,14 +2870,7 @@ impl Connection {
                     } else if self.show_my_cursor {
                         #[cfg(target_os = "macos")]
                         self.retina.on_mouse_event(&mut me, self.display_idx);
-                        self.input_mouse(
-                            me,
-                            self.inner.id(),
-                            self.lr.my_name.clone(),
-                            self.peer_argb,
-                            false,
-                            true,
-                        );
+                        self.input_mouse(me, self.inner.id(), self.peer_argb, false, true);
                     }
                     self.update_auto_disconnect_timer();
                 }

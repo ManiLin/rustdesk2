@@ -26,6 +26,8 @@ lazy_static! {
 struct Conn {
     last_cursor_pos: (f32, f32), // For click ripple
     last_cursor_evt: LastCursorEvent,
+    #[cfg(windows)]
+    temporary_cursor: bool,
 }
 
 struct LastCursorEvent {
@@ -40,37 +42,45 @@ pub fn get_key_cursor(conn_id: i32) -> String {
 }
 
 pub fn register_whiteboard(k: String) {
-    std::thread::spawn(|| {
-        allow_err!(start_whiteboard_());
-    });
-    let mut conns = CONNS.write().unwrap();
-    if !conns.contains_key(&k) {
-        conns.insert(
-            k,
-            Conn {
-                last_cursor_pos: (0.0, 0.0),
-                last_cursor_evt: LastCursorEvent {
-                    evt: None,
-                    tm: Instant::now(),
-                    c: 0,
-                },
+    register_connection(&mut CONNS.write().unwrap(), k);
+}
+
+fn register_connection(conns: &mut HashMap<String, Conn>, k: String) -> &mut Conn {
+    conns.entry(k).or_insert_with(|| {
+        std::thread::spawn(|| {
+            allow_err!(start_whiteboard_());
+        });
+        Conn {
+            last_cursor_pos: (0.0, 0.0),
+            last_cursor_evt: LastCursorEvent {
+                evt: None,
+                tm: Instant::now(),
+                c: 0,
             },
-        );
-    }
+            #[cfg(windows)]
+            temporary_cursor: false,
+        }
+    })
 }
 
 pub fn unregister_whiteboard(k: String) {
     let mut conns = CONNS.write().unwrap();
-    conns.remove(&k);
-    let is_conns_empty = conns.is_empty();
-    drop(conns);
-
+    if conns.remove(&k).is_none() {
+        return;
+    }
     TX_WHITEBOARD.read().unwrap().as_ref().map(|tx| {
         allow_err!(tx.send((k, CustomEvent::Clear)));
     });
+    let is_conns_empty = conns.is_empty();
+    drop(conns);
     if is_conns_empty {
         std::thread::spawn(|| {
+            let conns = CONNS.read().unwrap();
+            if !conns.is_empty() {
+                return;
+            }
             let mut whiteboard = TX_WHITEBOARD.write().unwrap();
+            drop(conns);
             whiteboard.as_ref().map(|tx| {
                 allow_err!(tx.send(("".to_string(), CustomEvent::Exit)));
                 // Simple sleep to wait the whiteboard process exiting.
@@ -81,42 +91,68 @@ pub fn unregister_whiteboard(k: String) {
     }
 }
 
-pub fn update_whiteboard(k: String, e: CustomEvent) {
+#[cfg(windows)]
+pub(crate) fn clear_temporary_cursors() {
     let mut conns = CONNS.write().unwrap();
-    let Some(conn) = conns.get_mut(&k) else {
+    for (key, conn) in conns.iter_mut() {
+        if !std::mem::take(&mut conn.temporary_cursor) {
+            continue;
+        }
+        // Drop buffered moves so the timer can't show the cursor again after Clear.
+        conn.last_cursor_evt.evt = None;
+        conn.last_cursor_evt.c = 0;
+        tx_send_event(conn, key.clone(), CustomEvent::Clear);
+    }
+}
+
+pub(crate) fn update_cursor(
+    conn_id: i32,
+    (x, y): (i32, i32),
+    argb: u32,
+    btns: i32,
+    text: String,
+    temporary: bool,
+) {
+    let k = get_key_cursor(conn_id);
+    let mut conns = CONNS.write().unwrap();
+    let conn = if temporary {
+        register_connection(&mut conns, k.clone())
+    } else if let Some(conn) = conns.get_mut(&k) {
+        conn
+    } else {
         return;
     };
-    match &e {
-        CustomEvent::Cursor(cursor) => {
-            conn.last_cursor_evt.c += 1;
-            conn.last_cursor_evt.tm = Instant::now();
-            if cursor.btns == 0 {
-                // Send one movement event every 4.
-                if conn.last_cursor_evt.c > 3 {
-                    conn.last_cursor_evt.c = 0;
-                    conn.last_cursor_evt.evt = None;
-                    tx_send_event(conn, k, e);
-                } else {
-                    conn.last_cursor_evt.evt = Some(e);
-                }
-            } else {
-                if let Some(evt) = conn.last_cursor_evt.evt.take() {
-                    tx_send_event(conn, k.clone(), evt);
-                    conn.last_cursor_evt.c = 0;
-                }
-                let click_evt = CustomEvent::Cursor(Cursor {
-                    x: conn.last_cursor_pos.0,
-                    y: conn.last_cursor_pos.1,
-                    argb: cursor.argb,
-                    btns: cursor.btns,
-                    text: cursor.text.clone(),
-                });
-                tx_send_event(conn, k, click_evt);
-            }
+    #[cfg(windows)]
+    {
+        conn.temporary_cursor = temporary;
+    }
+    conn.last_cursor_evt.c += 1;
+    conn.last_cursor_evt.tm = Instant::now();
+    let mut cursor = Cursor {
+        x: x as f32,
+        y: y as f32,
+        argb,
+        btns,
+        text,
+        temporary,
+    };
+    if btns == 0 {
+        let event = CustomEvent::Cursor(cursor);
+        // Send one movement event every 4.
+        if conn.last_cursor_evt.c > 3 {
+            conn.last_cursor_evt.c = 0;
+            conn.last_cursor_evt.evt = None;
+            tx_send_event(conn, k, event);
+        } else {
+            conn.last_cursor_evt.evt = Some(event);
         }
-        _ => {
-            tx_send_event(conn, k, e);
+    } else {
+        if let Some(evt) = conn.last_cursor_evt.evt.take() {
+            tx_send_event(conn, k.clone(), evt);
+            conn.last_cursor_evt.c = 0;
         }
+        (cursor.x, cursor.y) = conn.last_cursor_pos;
+        tx_send_event(conn, k, CustomEvent::Cursor(cursor));
     }
 }
 
@@ -228,7 +264,6 @@ async fn start_whiteboard_() -> ResultType<()> {
                             break;
                         } else {
                             allow_err!(stream.send(&Data::Whiteboard(data)).await);
-                            timer.reset();
                         }
                     }
                     None => {
@@ -239,9 +274,9 @@ async fn start_whiteboard_() -> ResultType<()> {
             _ = timer.tick() => {
                 let mut conns = CONNS.write().unwrap();
                 for (k, conn) in conns.iter_mut() {
-                    if conn.last_cursor_evt.tm.elapsed().as_millis() > 300 {
+                    if conn.last_cursor_evt.tm.elapsed() >= dur {
                         if let Some(evt) = conn.last_cursor_evt.evt.take() {
-                            allow_err!(stream.send(&Data::Whiteboard((k.clone(), evt))).await);
+                            tx_send_event(conn, k.clone(), evt);
                             conn.last_cursor_evt.c = 0;
                         }
                     }

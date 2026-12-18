@@ -47,6 +47,9 @@ pub(crate) async fn connect(addr: SocketAddr, port: i32, ticket: &str) -> Result
 pub(crate) use mapping::{apply_default_options, enabled, Mapping};
 
 #[cfg(windows)]
+mod gateway;
+
+#[cfg(windows)]
 mod pcp;
 
 #[cfg(windows)]
@@ -54,6 +57,7 @@ mod mapping {
     use super::*;
     use hbb_common::{
         config::{self, Config},
+        futures::future::select_ok,
         log, try_into_v4,
     };
     use igd_next::{
@@ -74,7 +78,7 @@ mod mapping {
         io::AsyncReadExt,
         net::TcpListener,
         sync::{Semaphore, SemaphorePermit},
-        time::{sleep_until, timeout, Instant},
+        time::{sleep_until, timeout, timeout_at, Instant},
     };
 
     const MAPPING_LEASE: u32 = 120;
@@ -135,8 +139,22 @@ mod mapping {
 
     impl Lease {
         async fn open(local_addr: SocketAddrV4) -> ResultType<Self> {
+            let deadline = Instant::now() + ROUTER_TIMEOUT;
+            let gateway = match gateway::resolve(*local_addr.ip(), deadline).await {
+                Ok(ip) => Some(ip),
+                Err(err) => {
+                    log::debug!("Could not resolve IPv4 gateway for port mapping: {err}");
+                    None
+                }
+            };
             if Config::get_option(ALLOW_PCP) == "Y" {
-                match Self::open_pcp(local_addr).await {
+                let result = match gateway {
+                    Some(ip) => Self::open_pcp(local_addr, ip, deadline).await,
+                    None => Err(hbb_common::anyhow::anyhow!(
+                        "No PCP gateway on the IPv4 interface"
+                    )),
+                };
+                match result {
                     Ok(lease) => return Ok(lease),
                     Err(err) if Config::get_option(ALLOW_UPNP) == "Y" => {
                         log::debug!("Could not open PCP MAP: {err}");
@@ -145,7 +163,7 @@ mod mapping {
                 }
             }
             if Config::get_option(ALLOW_UPNP) == "Y" {
-                Self::open_upnp(local_addr).await
+                Self::open_upnp(local_addr, gateway).await
             } else {
                 bail!("Automatic port mapping is disabled")
             }
@@ -165,9 +183,13 @@ mod mapping {
             }
         }
 
-        async fn open_pcp(local_addr: SocketAddrV4) -> ResultType<Self> {
-            let lease = timeout(ROUTER_TIMEOUT, async {
-                let client = pcp::Client::connect(local_addr).await?;
+        async fn open_pcp(
+            local_addr: SocketAddrV4,
+            gateway: Ipv4Addr,
+            deadline: Instant,
+        ) -> ResultType<Self> {
+            let lease = timeout_at(deadline, async {
+                let client = pcp::Client::connect(local_addr, gateway).await?;
                 let requested_at = Instant::now();
                 let requested_port = if local_addr.port() == DEFAULT_MAPPING_PORT {
                     DEFAULT_MAPPING_PORT
@@ -194,14 +216,26 @@ mod mapping {
             Ok(lease)
         }
 
-        async fn open_upnp(local_addr: SocketAddrV4) -> ResultType<Self> {
+        async fn open_upnp(
+            local_addr: SocketAddrV4,
+            router_ip: Option<Ipv4Addr>,
+        ) -> ResultType<Self> {
             timeout(ROUTER_TIMEOUT, async {
-                let gateway = search_gateway(SearchOptions {
+                let options = || SearchOptions {
                     bind_addr: SocketAddrV4::new(*local_addr.ip(), 0).into(),
                     timeout: Some(ROUTER_TIMEOUT),
                     ..Default::default()
-                })
-                .await?;
+                };
+                // Send both discovery requests within the same deadline. A router may
+                // accept unicast SSDP while multicast is filtered or routed elsewhere.
+                let mut searches = vec![Box::pin(search_gateway(options()))];
+                if let Some(ip) = router_ip {
+                    searches.push(Box::pin(search_gateway(SearchOptions {
+                        broadcast_address: SocketAddrV4::new(ip, 1900).into(),
+                        ..options()
+                    })));
+                }
+                let (gateway, _) = select_ok(searches).await?;
                 let IpAddr::V4(external_ip) = gateway.get_external_ip().await? else {
                     bail!("The UPnP gateway did not return an IPv4 address");
                 };

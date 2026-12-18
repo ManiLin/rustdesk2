@@ -1,11 +1,11 @@
 use hbb_common::{
     bail,
     rand::{rngs::OsRng, RngCore},
-    tokio::{net::UdpSocket, task::spawn_blocking},
+    tokio::net::UdpSocket,
     ResultType,
 };
 use std::{
-    net::{Ipv6Addr, SocketAddrV4},
+    net::{Ipv4Addr, Ipv6Addr, SocketAddrV4},
     time::Duration,
 };
 
@@ -24,18 +24,10 @@ pub(super) struct Client {
 }
 
 impl Client {
-    pub(super) async fn connect(local: SocketAddrV4) -> ResultType<Self> {
+    pub(super) async fn connect(local: SocketAddrV4, gateway: Ipv4Addr) -> ResultType<Self> {
         let local_ip = *local.ip();
-        let gateway = spawn_blocking(move || {
-            default_net::get_interfaces()
-                .into_iter()
-                .filter(|interface| interface.ipv4.iter().any(|net| net.addr == local_ip))
-                .find_map(|interface| interface.gateway)
-        })
-        .await?
-        .ok_or_else(|| hbb_common::anyhow::anyhow!("No PCP gateway on the IPv4 interface"))?;
         let socket = UdpSocket::bind(SocketAddrV4::new(local_ip, 0)).await?;
-        socket.connect((gateway.ip_addr, SERVER_PORT)).await?;
+        socket.connect((gateway, SERVER_PORT)).await?;
         let mut nonce = [0; 12];
         OsRng.try_fill_bytes(&mut nonce)?;
         Ok(Self {
@@ -109,7 +101,6 @@ impl Client {
 mod tests {
     use super::*;
     use hbb_common::tokio::{self, time::timeout};
-    use std::net::Ipv4Addr;
 
     #[tokio::test]
     async fn map_ignores_wrong_nonce_and_uses_same_nonce_for_removal() {

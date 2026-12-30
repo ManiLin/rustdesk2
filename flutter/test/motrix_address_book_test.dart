@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common/widgets/peers_view.dart';
@@ -53,18 +54,20 @@ void main() {
                 child: SizedBox(width: width, child: child))),
       );
 
-  testWidgets(
-      'tabs select by raw name and fall back when long names do not fit',
+  const fill = Color(0xFFE7E8EF);
+  const books = [
+    (name: 'personal', label: 'Личная', count: 12),
+    (name: 'staff', label: 'Сотрудники', count: null),
+  ];
+
+  testWidgets('book segments use raw names and respect fixed selection',
       (t) async {
     String? selected;
     Widget tabs({bool locked = false}) => MotrixBookTabs(
-          books: const [
-            (name: 'personal', label: 'Личная', count: 12, personal: true),
-            (name: 'staff', label: 'Сотрудники', count: null, personal: false),
-          ],
+          books: books,
+          fillColor: fill,
           current: 'personal',
           onSelect: locked ? null : (value) => selected = value,
-          compact: (_) => const Text('Выбор книги'),
         );
     await t.pumpWidget(frame(tabs()));
     expect(find.text('12'), findsOneWidget);
@@ -75,15 +78,89 @@ void main() {
     await t.pumpWidget(frame(tabs(locked: true)));
     await t.tap(find.text('Сотрудники'));
     expect(selected, isNull);
-    await t.pumpWidget(frame(tabs(), width: 150));
-    expect(find.text('Выбор книги'), findsOneWidget);
-    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('narrow strip hides counts before it starts scrolling',
+      (t) async {
+    const tabs = MotrixBookTabs(
+      books: books,
+      fillColor: fill,
+      current: 'personal',
+      onSelect: null,
+    );
+    await t.pumpWidget(frame(tabs));
+    final fullWidth = t.getSize(find.byType(SingleChildScrollView)).width + 8;
+    await t.pumpWidget(frame(tabs, width: fullWidth - 10));
+    await t.pumpAndSettle();
+    expect(find.text('12'), findsNothing);
+    expect(find.byTooltip('Личная · 12'), findsOneWidget);
+    expect(find.byIcon(Icons.chevron_right), findsNothing);
+    expect(find.text('Сотрудники').hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('arrows and mouse wheel scroll book names without selecting',
+      (t) async {
+    String? selected;
+    final tabs = MotrixBookTabs(
+      books: books,
+      fillColor: fill,
+      current: 'personal',
+      onSelect: (name) => selected = name,
+    );
+    await t.pumpWidget(frame(tabs));
+    await t.pumpWidget(frame(tabs, width: 150));
+    await t.pumpAndSettle();
+    final strip = find.byType(SingleChildScrollView);
+    final staff = find.text('Сотрудники');
+    expect(t.getSize(strip).width, 150 - 8 - 2 * 28);
+    expect(t.getSize(find.byType(MotrixBookTabs)).height, 36);
+    expect(staff.hitTestable(), findsNothing);
+    await t.tap(find.byIcon(Icons.chevron_right));
+    await t.pumpAndSettle();
+    expect(staff.hitTestable(), findsOneWidget);
+    await t.tap(find.byIcon(Icons.chevron_left));
+    await t.pumpAndSettle();
+    expect(staff.hitTestable(), findsNothing);
+    await t.sendEventToBinding(PointerScrollEvent(
+        position: t.getCenter(strip), scrollDelta: const Offset(0, 120)));
+    await t.pumpAndSettle();
+    expect(staff.hitTestable(), findsOneWidget);
+    expect(selected, isNull);
+    await t.tap(staff);
+    expect(selected, 'staff');
+  });
+
+  testWidgets('selected book stays visible after resize and external changes',
+      (t) async {
+    Widget tabs(String current) => MotrixBookTabs(
+          books: const [
+            ...books,
+            (name: 'warehouse', label: 'Склад и логистика', count: 101),
+          ],
+          fillColor: fill,
+          current: current,
+          onSelect: (_) {},
+        );
+    await t.pumpWidget(frame(tabs('warehouse')));
+    await t.pumpAndSettle();
+    await t.pumpWidget(frame(tabs('warehouse'), width: 200));
+    await t.pumpAndSettle();
+    expect(find.text('Склад и логистика').hitTestable(), findsOneWidget);
+    expect(find.text('Личная').hitTestable(), findsNothing);
+    await t.pumpWidget(frame(tabs('personal'), width: 200));
+    await t.pumpAndSettle();
+    expect(find.text('Личная').hitTestable(), findsOneWidget);
+    expect(find.text('Склад и логистика').hitTestable(), findsNothing);
+    await t.pumpWidget(frame(tabs('warehouse'), width: 200));
+    await t.pumpAndSettle();
+    expect(find.text('Склад и логистика').hitTestable(), findsOneWidget);
   });
 
   testWidgets('tags fit, keep the selected label and allow resetting all',
       (t) async {
     String? selected = 'Южный';
     final tags = MotrixBookTags(
+      fillColor: fill,
       tags: const ['Кассы', 'Офис', 'Северный', 'Центральный', 'Южный'],
       selected: const {'Южный'},
       allLabel: 'Все',

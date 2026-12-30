@@ -137,66 +137,62 @@ class _AddressBookState extends State<AddressBook> {
   Widget _buildAddressBookMotrix() {
     final model = gFFI.abModel;
     final book = model.current;
+    final legacy = model.legacyMode.value;
     final selecting = Provider.of<PeerTabModel>(context).multiSelectionMode;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (!selecting)
-          Container(
-            decoration: BoxDecoration(
-                border: Border(
-                    bottom: BorderSide(
-              color: Theme.of(context).dividerColor,
-            ))),
-            child: LayoutBuilder(builder: (context, constraints) {
-              final tools = Row(mainAxisSize: MainAxisSize.min, children: [
-                if (widget.tools != null)
-                  Flexible(child: widget.tools!(context)),
-                Builder(
-                    builder: (context) => IconButton(
-                          icon: const Icon(Icons.more_vert, size: 18),
-                          tooltip: translate('More'),
-                          constraints: const BoxConstraints.tightFor(
-                              width: 32, height: 36),
-                          padding: EdgeInsets.zero,
-                          onPressed: () {
-                            final button =
-                                context.findRenderObject() as RenderBox;
-                            final overlay = Overlay.of(context)
-                                .context
-                                .findRenderObject() as RenderBox;
-                            _showMenu(RelativeRect.fromRect(
-                              button.localToGlobal(Offset.zero,
-                                      ancestor: overlay) &
-                                  button.size,
-                              Offset.zero & overlay.size,
-                            ));
-                          },
-                        )),
-              ]);
-              final books = Row(children: [
-                Expanded(child: Obx(_buildBookTabs)),
-                _buildAbPermission(),
-              ]);
-              if (constraints.maxWidth < 480 && !model.legacyMode.value) {
-                return Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      books,
-                      Align(alignment: Alignment.centerRight, child: tools),
-                    ]);
-              }
-              return Row(children: [
-                Expanded(child: books),
-                const SizedBox(width: 6),
-                ConstrainedBox(
-                  constraints:
-                      BoxConstraints(maxWidth: constraints.maxWidth * .66),
-                  child: tools,
-                ),
-              ]);
-            }),
-          ),
+          LayoutBuilder(builder: (context, constraints) {
+            final tools = Row(mainAxisSize: MainAxisSize.min, children: [
+              if (widget.tools != null) Flexible(child: widget.tools!(context)),
+              Builder(
+                  builder: (context) => IconButton(
+                        icon: const Icon(Icons.more_vert, size: 18),
+                        tooltip: translate('More'),
+                        constraints: const BoxConstraints.tightFor(
+                            width: 32, height: 36),
+                        padding: EdgeInsets.zero,
+                        onPressed: () {
+                          final button =
+                              context.findRenderObject() as RenderBox;
+                          final overlay = Overlay.of(context)
+                              .context
+                              .findRenderObject() as RenderBox;
+                          _showMenu(RelativeRect.fromRect(
+                            button.localToGlobal(Offset.zero,
+                                    ancestor: overlay) &
+                                button.size,
+                            Offset.zero & overlay.size,
+                          ));
+                        },
+                      )),
+            ]);
+            final books = Row(children: [
+              Flexible(child: Obx(_buildBookTabs)),
+              const SizedBox(width: 8),
+              _buildAbPermission(),
+            ]);
+            if (constraints.maxWidth < 480 && !legacy) {
+              return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    books,
+                    const SizedBox(height: 8),
+                    Align(alignment: Alignment.centerRight, child: tools),
+                  ]);
+            }
+            return Row(children: [
+              Expanded(child: books),
+              const SizedBox(width: 6),
+              ConstrainedBox(
+                // Leave room for a book name, both arrows and permission icons.
+                constraints: BoxConstraints(
+                    maxWidth: constraints.maxWidth - (legacy ? 0 : 220)),
+                child: tools,
+              ),
+            ]);
+          }),
         if (!hideAbTagsPanel.value)
           Padding(
             padding: const EdgeInsets.only(top: 12),
@@ -216,6 +212,7 @@ class _AddressBookState extends State<AddressBook> {
     if (!names.contains(current)) return const SizedBox.shrink();
     return MotrixBookTabs(
       current: current,
+      fillColor: homeFillColor(context),
       books: names.map((name) {
         final book = model.addressbooks[name]!;
         final loading = book.abLoading.value;
@@ -224,11 +221,9 @@ class _AddressBookState extends State<AddressBook> {
           name: name,
           label: model.translatedName(name),
           count: count > 0 || (!loading && book.initialized) ? count : null,
-          personal: book.isPersonal(),
         );
       }).toList(),
       onSelect: isOptionFixed(kOptionCurrentAbName) ? null : _selectBook,
-      compact: (_) => _buildAbDropdown(compact: true),
     );
   }
 
@@ -259,16 +254,19 @@ class _AddressBookState extends State<AddressBook> {
     return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
       if (MediaQuery.sizeOf(context).width > 650)
         Padding(
-          padding: const EdgeInsets.only(right: 12, top: 5),
+          padding: const EdgeInsets.only(right: 12, top: 6),
           child: Row(children: [
-            const Icon(Icons.sell_outlined, size: 14),
+            Icon(Icons.sell_outlined,
+                size: 14, color: Theme.of(context).hintColor),
             const SizedBox(width: 6),
-            Text(translate('Tags'), style: const TextStyle(fontSize: 12)),
+            Text(translate('Tags'),
+                style: Theme.of(context).textTheme.bodySmall),
           ]),
         ),
       Expanded(
           child: MotrixBookTags(
         key: ObjectKey(book),
+        fillColor: homeFillColor(context),
         tags: [...tags, kUntagged],
         selected: selected.toSet(),
         allLabel: motrixText('All', 'Все'),
@@ -376,7 +374,7 @@ class _AddressBookState extends State<AddressBook> {
     });
   }
 
-  Widget _buildAbDropdown({bool compact = false}) {
+  Widget _buildAbDropdown() {
     if (gFFI.abModel.legacyMode.value) {
       return Offstage();
     }
@@ -431,8 +429,8 @@ class _AddressBookState extends State<AddressBook> {
             },
       // Portal style: filled rounded selector, rounded menu in the palette.
       customButton: Obx(() => Container(
-            height: compact ? 34 : 40,
-            margin: EdgeInsets.only(bottom: compact ? 0 : 8),
+            height: 40,
+            margin: const EdgeInsets.only(bottom: 8),
             padding: const EdgeInsets.only(left: 12, right: 6),
             decoration: homeIconButtonDecoration(context),
             child: Row(children: [

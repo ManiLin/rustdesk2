@@ -1,9 +1,10 @@
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-typedef BookTab = ({String name, String label, int? count, bool personal});
+typedef BookTab = ({String name, String label, int? count});
 
 class MotrixBookSearch extends StatefulWidget {
   final String query;
@@ -137,83 +138,252 @@ double _textWidth(BuildContext context, String label, TextStyle style) {
   return width;
 }
 
-/// Use the searchable picker when the translated names do not fit as tabs.
-class MotrixBookTabs extends StatelessWidget {
+/// Keep the same segmented strip when search or a narrow window takes space.
+class MotrixBookTabs extends StatefulWidget {
   final List<BookTab> books;
   final String current;
   final ValueChanged<String>? onSelect;
-  final WidgetBuilder compact;
+  final Color fillColor;
 
   const MotrixBookTabs({
     super.key,
     required this.books,
     required this.current,
     required this.onSelect,
-    required this.compact,
+    required this.fillColor,
   });
+
+  @override
+  State<MotrixBookTabs> createState() => _MotrixBookTabsState();
+}
+
+class _MotrixBookTabsState extends State<MotrixBookTabs> {
+  static const _arrowWidth = 28.0;
+  static const _duration = Duration(milliseconds: 160);
+  static const _countStyle =
+      TextStyle(fontSize: 11, fontWeight: FontWeight.w500);
+  final _scroll = ScrollController(keepScrollOffset: false);
+  final _selected = GlobalKey();
+  bool _canBack = false;
+  bool _canForward = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _scroll.addListener(_updateArrows);
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  void didUpdateWidget(MotrixBookTabs oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.current != oldWidget.current) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _revealCurrent());
+    }
+  }
+
+  void _revealCurrent() {
+    if (!mounted || !_scroll.hasClients) return;
+    final target = _selected.currentContext?.findRenderObject();
+    if (target != null) {
+      _scroll.position.ensureVisible(target, alignment: .5);
+    }
+  }
+
+  void _updateArrows() {
+    final position = _scroll.position;
+    final back = position.extentBefore > .5;
+    final forward = position.extentAfter > .5;
+    if (_canBack == back && _canForward == forward) return;
+    setState(() {
+      _canBack = back;
+      _canForward = forward;
+    });
+  }
+
+  void _wheel(PointerSignalEvent event) {
+    if (event is! PointerScrollEvent || event.scrollDelta.dy == 0) return;
+    if (event.scrollDelta.dy > 0 ? !_canForward : !_canBack) return;
+    GestureBinding.instance.pointerSignalResolver.register(event, (_) {
+      if (_scroll.hasClients) {
+        _scroll.position.pointerScroll(event.scrollDelta.dy);
+      }
+    });
+  }
+
+  void _page(bool forward) {
+    final position = _scroll.position;
+    final delta =
+        forward ? position.viewportDimension : -position.viewportDimension;
+    position.animateTo(
+      (position.pixels + delta).clamp(0.0, position.maxScrollExtent).toDouble(),
+      duration: _duration,
+      curve: Curves.easeOut,
+    );
+  }
+
+  Widget _arrow(BuildContext context, bool forward) {
+    final strings = MaterialLocalizations.of(context);
+    final enabled = forward ? _canForward : _canBack;
+    return SizedBox.square(
+      dimension: _arrowWidth,
+      child: IconButton(
+        tooltip:
+            forward ? strings.nextPageTooltip : strings.previousPageTooltip,
+        padding: EdgeInsets.zero,
+        icon:
+            Icon(forward ? Icons.chevron_right : Icons.chevron_left, size: 18),
+        onPressed: enabled ? () => _page(forward) : null,
+      ),
+    );
+  }
+
+  Widget _strip(BuildContext context, Widget content, double width) {
+    final scrollView = ScrollConfiguration(
+      behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+      child: SingleChildScrollView(
+        controller: _scroll,
+        scrollDirection: Axis.horizontal,
+        child: content,
+      ),
+    );
+    // Soften the cut through partially visible names at each scrollable edge.
+    final fill = widget.fillColor;
+    final clear = fill.withOpacity(0);
+    final fade = 12 / math.max(width, 24);
+    return DecoratedBox(
+      position: DecorationPosition.foreground,
+      decoration: BoxDecoration(
+        gradient: !_canBack && !_canForward
+            ? null
+            : LinearGradient(
+                begin: AlignmentDirectional.centerStart,
+                end: AlignmentDirectional.centerEnd,
+                colors: [
+                  _canBack ? fill : clear,
+                  clear,
+                  clear,
+                  _canForward ? fill : clear
+                ],
+                stops: [0, fade, 1 - fade, 1],
+              ),
+      ),
+      child: scrollView,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final accent = theme.colorScheme.primary;
-    const countStyle = TextStyle(fontSize: 11, fontWeight: FontWeight.w600);
+    final text =
+        theme.textTheme.titleLarge?.color ?? theme.colorScheme.onSurface;
+    final active = theme.brightness == Brightness.dark
+        ? const Color(0xFF0A0A0A)
+        : Colors.white;
+    final height =
+        math.max(28.0, MediaQuery.textScalerOf(context).scale(18) + 10);
+    final radius = BorderRadius.circular(999);
     return LayoutBuilder(builder: (context, constraints) {
-      double remaining = constraints.maxWidth;
-      for (final book in books) {
-        remaining -= 42 + _textWidth(context, book.label, _tabStyle);
+      final width = math.max(0.0, constraints.maxWidth - 8);
+      double names = 0, counts = 0;
+      for (final book in widget.books) {
+        names += 24 + _textWidth(context, book.label, _tabStyle);
+        if (names > width) break;
         if (book.count != null) {
-          remaining -= 17 + _textWidth(context, '${book.count}', countStyle);
+          counts += 6 + _textWidth(context, '${book.count}', _countStyle);
         }
-        if (remaining < 0) return compact(context);
       }
-      return Row(
-          children: books.map((book) {
-        final selected = book.name == current;
-        final color =
-            selected ? accent : theme.colorScheme.onSurface.withOpacity(.75);
+      final showCounts = names + counts <= width;
+      final arrows = names > width && widget.books.length > 1 && width >= 112;
+      final maxTab = width - (arrows ? 2 * _arrowWidth : 0);
+
+      Widget segment(BookTab book) {
+        final selected = book.name == widget.current;
         return Semantics(
+          key: ValueKey(book.name),
           selected: selected,
           button: true,
-          child: InkWell(
-            onTap: selected || onSelect == null
-                ? null
-                : () => onSelect!(book.name),
-            child: Container(
-              constraints: const BoxConstraints(minHeight: 40),
-              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-              decoration: BoxDecoration(
-                  border: Border(
-                      bottom: BorderSide(
-                width: 2,
-                color: selected ? accent : Colors.transparent,
-              ))),
-              child: Row(mainAxisSize: MainAxisSize.min, children: [
-                Icon(
-                    book.personal
-                        ? Icons.person_outline_rounded
-                        : Icons.menu_book_rounded,
-                    size: 16,
-                    color: color),
-                const SizedBox(width: 6),
-                Text(book.label, style: _tabStyle.copyWith(color: color)),
-                if (book.count != null) ...[
-                  const SizedBox(width: 6),
-                  Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: color.withOpacity(selected ? .12 : .06),
-                      borderRadius: BorderRadius.circular(10),
+          child: Tooltip(
+            message: book.count == null
+                ? book.label
+                : '${book.label} · ${book.count}',
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: maxTab),
+              child: AnimatedContainer(
+                duration: _duration,
+                height: height,
+                decoration: BoxDecoration(
+                  color: selected ? active : Colors.transparent,
+                  borderRadius: radius,
+                ),
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: InkWell(
+                    borderRadius: radius,
+                    hoverColor: text.withOpacity(.06),
+                    onTap: selected || widget.onSelect == null
+                        ? null
+                        : () => widget.onSelect!(book.name),
+                    child: Padding(
+                      key: selected ? _selected : null,
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        Flexible(
+                            child: Text(
+                          book.label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: _tabStyle.copyWith(
+                            fontWeight:
+                                selected ? FontWeight.w600 : FontWeight.w500,
+                            color: selected ? text : text.withOpacity(.7),
+                          ),
+                        )),
+                        if (showCounts && book.count != null) ...[
+                          const SizedBox(width: 6),
+                          Text('${book.count}',
+                              style: _countStyle.copyWith(
+                                  color: text.withOpacity(.65))),
+                        ],
+                      ]),
                     ),
-                    child: Text('${book.count}',
-                        style: countStyle.copyWith(color: color)),
                   ),
-                ],
-              ]),
+                ),
+              ),
             ),
           ),
         );
-      }).toList());
+      }
+
+      final content = Row(
+        mainAxisSize: MainAxisSize.min,
+        children: widget.books.map(segment).toList(),
+      );
+      return NotificationListener<ScrollMetricsNotification>(
+        onNotification: (_) {
+          _revealCurrent();
+          _updateArrows();
+          return false;
+        },
+        child: Listener(
+          onPointerSignal: _wheel,
+          child: Container(
+            decoration:
+                BoxDecoration(color: widget.fillColor, borderRadius: radius),
+            padding: const EdgeInsets.all(4),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              if (arrows) _arrow(context, false),
+              Flexible(child: _strip(context, content, maxTab)),
+              if (arrows) _arrow(context, true),
+            ]),
+          ),
+        ),
+      );
     });
   }
 }
@@ -221,6 +391,7 @@ class MotrixBookTabs extends StatelessWidget {
 /// One row by default. Keep active filters accessible when the window narrows.
 class MotrixBookTags extends StatefulWidget {
   final List<String> tags;
+  final Color fillColor;
   final Set<String> selected;
   final String allLabel;
   final String moreLabel;
@@ -233,6 +404,7 @@ class MotrixBookTags extends StatefulWidget {
   const MotrixBookTags({
     super.key,
     required this.tags,
+    required this.fillColor,
     required this.selected,
     required this.allLabel,
     required this.moreLabel,
@@ -267,7 +439,7 @@ class _MotrixBookTagsState extends State<MotrixBookTags> {
       final color = all ? null : widget.color(tag);
       final manage = widget.onManage;
       final editable = manage != null && tag != null && color != null;
-      final radius = BorderRadius.circular(6);
+      final radius = BorderRadius.circular(999);
       return Semantics(
         selected: selected,
         button: true,
@@ -280,15 +452,12 @@ class _MotrixBookTagsState extends State<MotrixBookTags> {
                 editable ? (e) => manage(tag, e.globalPosition) : null,
             child: Material(
               color: selected
-                  ? Color.alphaBlend(
-                      accent.withOpacity(.12), theme.colorScheme.surface)
-                  : theme.colorScheme.surface,
-              shape: RoundedRectangleBorder(
-                borderRadius: radius,
-                side: BorderSide(color: selected ? accent : theme.dividerColor),
-              ),
+                  ? Color.alphaBlend(accent.withOpacity(.14), widget.fillColor)
+                  : widget.fillColor,
+              borderRadius: radius,
               child: InkWell(
                 borderRadius: radius,
+                hoverColor: accent.withOpacity(.08),
                 onTap: () => widget.onSelect(tag),
                 child: Container(
                   height: height,

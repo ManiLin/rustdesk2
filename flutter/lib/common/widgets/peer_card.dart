@@ -105,10 +105,31 @@ class _PeerCardState extends State<_PeerCard>
     final peer = super.widget.peer;
     final motrix = isMotrixShell;
     final type = peerCardTypeFor(widget.tab);
-    final compact =
-        motrix && widget.tab == PeerTabIndex.ab && type == PeerUiType.tile;
+    if (motrix && widget.tab == PeerTabIndex.ab && type == PeerUiType.tile) {
+      final model = Provider.of<PeerTabModel>(context);
+      final host = _hostLabel(peer);
+      return MotrixBookPeerCard(
+        peer: peer,
+        details: [
+          if (host.isNotEmpty) host,
+          if (_showNote(peer)) peer.note,
+        ].join(' · '),
+        statusLabel: _statusLabel(peer.online),
+        passwordLabel:
+            _shouldBuildPasswordIcon(peer) ? translate('Password') : null,
+        selected: model.multiSelectionMode && model.isPeerSelected(peer.id),
+        tags: peer.tags.isEmpty
+            ? null
+            : _motrixTags(context, peer, compact: true),
+        action: checkBoxOrActionMoreLandscape(peer, isTile: true),
+        onSelect: () => model.select(peer),
+        onConnect: model.multiSelectionMode
+            ? null
+            : () => widget.connect(context, peer.id),
+      );
+    }
     final radius = BorderRadius.circular(
-      compact ? 8 : (type == PeerUiType.grid ? _cardRadius : _tileRadius),
+      type == PeerUiType.grid ? _cardRadius : _tileRadius,
     );
     // Resting outline keeps cards distinguishable from the list background.
     final restingBorder = MyTheme.color(context).border ?? Colors.transparent;
@@ -122,7 +143,7 @@ class _PeerCardState extends State<_PeerCard>
         deco.value = BoxDecoration(
           border: Border.all(
               color: Theme.of(context).colorScheme.primary,
-              width: compact ? 1.5 : _borderWidth),
+              width: _borderWidth),
           borderRadius: radius,
         );
       },
@@ -131,7 +152,6 @@ class _PeerCardState extends State<_PeerCard>
         child: motrix
             ? Obx(() => Container(
                   foregroundDecoration: deco.value,
-                  clipBehavior: compact ? Clip.antiAlias : Clip.none,
                   decoration: BoxDecoration(
                     color: Theme.of(context).cardColor,
                     borderRadius: radius,
@@ -139,12 +159,10 @@ class _PeerCardState extends State<_PeerCard>
                   child: _MotrixPeerBody(
                     peer: peer,
                     type: type,
-                    compact: compact,
                     host: _hostLabel(peer),
                     showNote: _showNote(peer),
                     showKey: _shouldBuildPasswordIcon(peer),
-                    action:
-                        checkBoxOrActionMoreLandscape(peer, isTile: compact),
+                    action: checkBoxOrActionMoreLandscape(peer, isTile: false),
                   ),
                 ))
             : type == PeerUiType.grid
@@ -569,18 +587,18 @@ class _PeerCardState extends State<_PeerCard>
     final PeerTabModel peerTabModel = Provider.of(context);
     final selected = peerTabModel.isPeerSelected(peer.id);
     if (peerTabModel.multiSelectionMode) {
+      final accent = isTile && isMotrixShell
+          ? Theme.of(context).colorScheme.primary
+          : MyTheme.accent;
       final icon = selected
-          ? Icon(
-              Icons.check_box,
-              color: MyTheme.accent,
-            )
+          ? Icon(Icons.check_box, color: accent)
           : Icon(Icons.check_box_outline_blank);
       bool last = peerTabModel.isShiftDown && peer.id == peerTabModel.lastId;
       double right = isTile ? 4 : 0;
       if (last) {
         return Container(
-          decoration: BoxDecoration(
-              border: Border.all(color: MyTheme.accent, width: 1)),
+          decoration:
+              BoxDecoration(border: Border.all(color: accent, width: 1)),
           child: icon,
         ).marginOnly(right: right);
       } else {
@@ -591,15 +609,26 @@ class _PeerCardState extends State<_PeerCard>
     }
   }
 
-  Widget _actionMore(Peer peer, {required bool compact}) => Listener(
+  Widget _actionMore(Peer peer, {required bool compact}) {
+    if (compact) {
+      return MotrixBookMenuButton(
+        tooltip: translate('More'),
+        onOpen: (position) {
+          _menuPos = position;
+          _showPeerMenu(peer.id);
+        },
+      );
+    }
+    return Listener(
       onPointerDown: (e) {
         final x = e.position.dx;
         final y = e.position.dy;
         _menuPos = RelativeRect.fromLTRB(x, y, x, y);
       },
       onPointerUp: (_) => _showPeerMenu(peer.id),
-      child:
-          build_more(context, size: isMotrixShell ? 34 : 28, compact: compact));
+      child: build_more(context, size: isMotrixShell ? 34 : 28),
+    );
+  }
 
   bool _shouldBuildPasswordIcon(Peer peer) {
     if (gFFI.peerTabModel.currentTab != PeerTabIndex.ab.index) return false;
@@ -622,11 +651,12 @@ class _PeerCardState extends State<_PeerCard>
   bool get wantKeepAlive => true;
 }
 
-/// The three Motrix views share the same identity, status and menu controls.
+// Keep connection parameters out of displayed IDs and tooltips.
+String _displayId(Peer peer) => formatID(peer.id.split('?').first);
+
 class _MotrixPeerBody extends StatelessWidget {
   final Peer peer;
   final PeerUiType type;
-  final bool compact;
   final String host;
   final bool showNote;
   final bool showKey;
@@ -635,7 +665,6 @@ class _MotrixPeerBody extends StatelessWidget {
   const _MotrixPeerBody({
     required this.peer,
     required this.type,
-    required this.compact,
     required this.host,
     required this.showNote,
     required this.showKey,
@@ -645,58 +674,21 @@ class _MotrixPeerBody extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    // Keep connection parameters out of displayed IDs and tooltips.
-    final id = formatID(peer.id.split('?').first);
-    final title = _MotrixPeerTitle(peer.alias.isEmpty ? id : peer.alias,
-        maxLines: compact ? 1 : 2);
+    final id = _displayId(peer);
+    final title = _MotrixPeerTitle(peer.alias.isEmpty ? id : peer.alias);
     final hasId = peer.alias.isNotEmpty && id.isNotEmpty && peer.alias != id;
     final details = [
       if (host.isNotEmpty) host,
       if (showNote) peer.note,
     ];
-    final secondary = theme.textTheme.bodySmall?.copyWith(
-      color: theme.colorScheme.onSurface.withOpacity(0.72),
-      fontSize: compact ? 11.5 : null,
-      height: 1.2,
-    );
+    final secondary = _detailStyle(theme);
     Widget detail(String value) => Tooltip(
           message: value,
           child: Text(value,
               style: secondary, maxLines: 1, overflow: TextOverflow.ellipsis),
         );
 
-    final tags = _tags(secondary);
-    if (compact) {
-      final subtitle = details.isNotEmpty
-          ? details.join(' · ')
-          : hasId
-              ? id
-              : '';
-      return Row(children: [
-        _platformTile(theme, id),
-        const SizedBox(width: 9),
-        Expanded(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Row(children: [
-                getOnline(6, peer.online, size: 12),
-                Expanded(child: title),
-              ]),
-              if (subtitle.isNotEmpty || peer.tags.isNotEmpty) ...[
-                const SizedBox(height: 1),
-                Row(children: [
-                  tags,
-                  if (subtitle.isNotEmpty) Expanded(child: detail(subtitle)),
-                ]),
-              ],
-            ],
-          ),
-        ),
-        action,
-      ]);
-    }
-
+    final tags = _motrixTags(context, peer);
     final badge = _badge(theme);
     final identifier = detail(hasId ? 'ID  $id' : peer.platform);
     if (type == PeerUiType.grid) {
@@ -779,49 +771,6 @@ class _MotrixPeerBody extends StatelessWidget {
     );
   }
 
-  Widget _platformTile(ThemeData theme, String id) {
-    // Keep a device's colour stable when the book is filtered or sorted.
-    const palette = [
-      Color(0xFF4388B6),
-      Color(0xFF7F75A9),
-      Color(0xFF519984),
-      Color(0xFFB78356),
-      Color(0xFF6482B8),
-      Color(0xFF4B969D),
-      Color(0xFFB66D76),
-      Color(0xFF6E90A3),
-      Color(0xFF9981B8),
-      Color(0xFF55909C),
-      Color(0xFF688E5E),
-      Color(0xFFBE8557),
-    ];
-    final color = palette[str2color(id).value % palette.length];
-    return AspectRatio(
-      aspectRatio: 1,
-      child: ColoredBox(
-        color: theme.brightness == Brightness.dark
-            ? Color.alphaBlend(const Color(0x1A162020), color)
-            : color,
-        child: Stack(alignment: Alignment.center, children: [
-          getPlatformImage(peer.platform, size: 26),
-          if (showKey)
-            PositionedDirectional(
-              start: 2,
-              top: 2,
-              child: Tooltip(
-                message: translate('Password'),
-                child: const CircleAvatar(
-                  radius: 7,
-                  backgroundColor: Colors.black54,
-                  child: Icon(Icons.key_rounded, size: 11, color: Colors.white),
-                ),
-              ),
-            ),
-        ]),
-      ),
-    );
-  }
-
   Widget _badge(ThemeData theme) {
     final background = theme.brightness == Brightness.dark
         ? const Color(0xFF37494A)
@@ -868,37 +817,229 @@ class _MotrixPeerBody extends StatelessWidget {
       ]),
     );
   }
+}
 
-  Widget _tags(TextStyle? style) {
-    final tags = peer.tags;
-    if (tags.isEmpty) return const SizedBox.shrink();
-    return Tooltip(
-      message: '${translate('Tags')}: ${tags.join(', ')}',
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 48),
-        child: FittedBox(
-          fit: BoxFit.scaleDown,
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            for (final tag in tags.take(2))
-              Container(
-                width: 7,
-                height: 7,
-                margin: compact
-                    ? const EdgeInsets.fromLTRB(0, 3, 4, 3)
-                    : const EdgeInsets.fromLTRB(4, 4, 0, 4),
-                decoration: BoxDecoration(
-                  color: gFFI.abModel.getCurrentAbTagColor(tag),
-                  shape: BoxShape.circle,
-                ),
+Widget _motrixTags(BuildContext context, Peer peer, {bool compact = false}) {
+  final tags = peer.tags;
+  if (tags.isEmpty) return const SizedBox.shrink();
+  return Tooltip(
+    message: '${translate('Tags')}: ${tags.join(', ')}',
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 48),
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          for (final tag in tags.take(2))
+            Container(
+              width: 7,
+              height: 7,
+              margin: const EdgeInsets.fromLTRB(4, 4, 0, 4),
+              decoration: BoxDecoration(
+                color: gFFI.abModel.getCurrentAbTagColor(tag),
+                shape: BoxShape.circle,
               ),
-            if (tags.length > 2)
-              Padding(
-                padding: EdgeInsets.only(right: compact ? 4 : 0),
-                child: Text(' +${tags.length - 2}', style: style),
-              ),
-          ]),
+            ),
+          if (tags.length > 2)
+            Text(' +${tags.length - 2}',
+                style: _detailStyle(Theme.of(context), compact: compact)),
+        ]),
+      ),
+    ),
+  );
+}
+
+TextStyle? _detailStyle(ThemeData theme, {bool compact = false}) =>
+    theme.textTheme.bodySmall?.copyWith(
+      color: theme.colorScheme.onSurface.withOpacity(.72),
+      fontSize: compact ? 11.5 : null,
+      height: 1.2,
+    );
+
+/// A compact address-book entry. The parent supplies permitted details and
+/// actions, so the tile can render independently of the connection service.
+class MotrixBookPeerCard extends StatefulWidget {
+  final Peer peer;
+  final String details;
+  final String statusLabel;
+  final String? passwordLabel;
+  final bool selected;
+  final Widget? tags;
+  final Widget action;
+  final VoidCallback onSelect;
+  final VoidCallback? onConnect;
+
+  const MotrixBookPeerCard({
+    super.key,
+    required this.peer,
+    required this.details,
+    required this.statusLabel,
+    this.passwordLabel,
+    required this.selected,
+    this.tags,
+    required this.action,
+    required this.onSelect,
+    required this.onConnect,
+  });
+
+  @override
+  State<MotrixBookPeerCard> createState() => _MotrixBookPeerCardState();
+}
+
+class _MotrixBookPeerCardState extends State<MotrixBookPeerCard> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final accent = theme.colorScheme.primary;
+    final base =
+        _hovered ? homeHoverFillColor(context) : homeFillColor(context);
+    final fill = widget.selected
+        ? Color.alphaBlend(accent.withOpacity(.14), base)
+        : base;
+    return Semantics(
+      selected: widget.selected,
+      child: MouseRegion(
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 140),
+          curve: Curves.easeOut,
+          decoration: BoxDecoration(
+            color: fill,
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(
+              color: widget.selected
+                  ? accent
+                  : _hovered
+                      ? accent.withOpacity(.55)
+                      : Colors.transparent,
+            ),
+          ),
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: widget.onSelect,
+            onLongPress: widget.onSelect,
+            child: Row(children: [
+              Expanded(child: _identity(theme, fill)),
+              widget.action,
+              const SizedBox(width: 4),
+            ]),
+          ),
         ),
       ),
+    );
+  }
+
+  Widget _identity(ThemeData theme, Color fill) {
+    final id = _displayId(widget.peer);
+    final title = widget.peer.alias.isEmpty ? id : widget.peer.alias;
+    final subtitle = widget.details.isEmpty && title != id ? id : widget.details;
+    // Keep double-click detection off the menu so it opens immediately.
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onDoubleTap: widget.onConnect,
+      child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        const SizedBox(width: 4),
+        Center(child: _deviceBadge(theme, id, fill)),
+        const SizedBox(width: 9),
+        Expanded(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _MotrixPeerTitle(title, maxLines: 1),
+              if (subtitle.isNotEmpty || widget.tags != null) ...[
+                const SizedBox(height: 1),
+                Row(children: [
+                  if (subtitle.isNotEmpty)
+                    Expanded(
+                      child: Tooltip(
+                        message: subtitle,
+                        child: Text(subtitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: _detailStyle(theme, compact: true)),
+                      ),
+                    ),
+                  if (widget.tags != null) widget.tags!,
+                ]),
+              ],
+            ],
+          ),
+        ),
+      ]),
+    );
+  }
+
+  Widget _deviceBadge(ThemeData theme, String id, Color fill) {
+    // Keep a device's colour stable when the book is filtered or sorted.
+    const palette = [
+      Color(0xFF4388B6),
+      Color(0xFF7F75A9),
+      Color(0xFF519984),
+      Color(0xFFB78356),
+      Color(0xFF6482B8),
+      Color(0xFF4B969D),
+      Color(0xFFB66D76),
+      Color(0xFF6E90A3),
+      Color(0xFF9981B8),
+      Color(0xFF55909C),
+      Color(0xFF688E5E),
+      Color(0xFFBE8557),
+    ];
+    final color = palette[str2color(id).value % palette.length];
+    final online = widget.peer.online;
+    return SizedBox.square(
+      dimension: 32,
+      child: Stack(clipBehavior: Clip.none, children: [
+        Positioned.fill(
+          child: DecoratedBox(
+            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+            child:
+                Center(child: getPlatformImage(widget.peer.platform, size: 18)),
+          ),
+        ),
+        PositionedDirectional(
+          bottom: -2,
+          end: -2,
+          child: Tooltip(
+            message: widget.statusLabel,
+            child: DecoratedBox(
+              decoration: BoxDecoration(color: fill, shape: BoxShape.circle),
+              child: Padding(
+                padding: const EdgeInsets.all(1),
+                child: Icon(
+                  online
+                      ? Icons.check_circle_rounded
+                      : Icons.remove_circle_outline,
+                  size: 13,
+                  color: online
+                      ? (theme.brightness == Brightness.dark
+                          ? Colors.greenAccent
+                          : const Color(0xFF18835F))
+                      : theme.colorScheme.onSurface.withOpacity(.62),
+                ),
+              ),
+            ),
+          ),
+        ),
+        if (widget.passwordLabel != null)
+          PositionedDirectional(
+            top: -1,
+            start: -1,
+            child: Tooltip(
+              message: widget.passwordLabel!,
+              child: CircleAvatar(
+                radius: 7,
+                backgroundColor: fill,
+                child: Icon(Icons.key_rounded,
+                    size: 11, color: theme.colorScheme.onSurface),
+              ),
+            ),
+          ),
+      ]),
     );
   }
 }
@@ -1937,11 +2078,13 @@ void _rdpDialog(String id) async {
   });
 }
 
+String _statusLabel(bool online) => online
+    ? motrixText('Online', 'В сети')
+    : motrixText('Offline', 'Не в сети');
+
 Widget getOnline(double rightPadding, bool online, {double size = 14}) {
   if (isDesktop) {
-    final status = online
-        ? motrixText('Online', 'В сети')
-        : motrixText('Offline', 'Не в сети');
+    final status = _statusLabel(online);
     return Tooltip(
       message: status,
       child: Padding(
@@ -1963,22 +2106,60 @@ Widget getOnline(double rightPadding, bool online, {double size = 14}) {
               radius: 3, backgroundColor: online ? Colors.green : kColorWarn)));
 }
 
-/// The ⋮ menu button of peer cards: a visible rounded button (filled,
-/// outlined) instead of an icon that blends into the card.
+/// The compact menu keeps a full-height target around its circular hover area.
+class MotrixBookMenuButton extends StatelessWidget {
+  final String tooltip;
+  final ValueChanged<RelativeRect> onOpen;
+
+  const MotrixBookMenuButton({
+    super.key,
+    required this.tooltip,
+    required this.onOpen,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return SizedBox(
+      width: 26,
+      height: double.infinity,
+      child: Material(
+        type: MaterialType.transparency,
+        child: IconButton(
+          tooltip: tooltip,
+          padding: EdgeInsets.zero,
+          splashRadius: 13,
+          hoverColor: theme.colorScheme.primary.withOpacity(.12),
+          icon: Icon(Icons.more_vert,
+              size: 18, color: theme.colorScheme.onSurface.withOpacity(.75)),
+          onPressed: () {
+            final button = context.findRenderObject() as RenderBox;
+            final overlay =
+                Overlay.of(context).context.findRenderObject() as RenderBox;
+            onOpen(RelativeRect.fromRect(
+              button.localToGlobal(Offset.zero, ancestor: overlay) &
+                  button.size,
+              Offset.zero & overlay.size,
+            ));
+          },
+        ),
+      ),
+    );
+  }
+}
+
 Widget build_more(BuildContext context,
-    {bool invert = false, double size = 28, bool compact = false}) {
+    {bool invert = false, double size = 28}) {
   final RxBool hover = false.obs;
   return InkWell(
       borderRadius: BorderRadius.circular(8),
       onTap: () {},
       onHover: (value) => hover.value = value,
       child: Obx(() => Container(
-          width: compact ? 26 : size,
-          height: compact ? double.infinity : size,
-          decoration: compact && !hover.value
-              ? null
-              : homeIconButtonDecoration(context,
-                  hover: hover.value, radius: 8),
+          width: size,
+          height: size,
+          decoration:
+              homeIconButtonDecoration(context, hover: hover.value, radius: 8),
           child: Icon(Icons.more_vert,
               size: 18,
               color: hover.value

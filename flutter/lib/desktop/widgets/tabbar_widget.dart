@@ -591,10 +591,17 @@ class _DesktopTabState extends State<DesktopTab>
 
   Widget _buildBar() {
     final isIncomingHomePage = bind.isIncomingOnly() && isInHomePage();
+    // Motrix already exposes these pages in the sidebar. Preserve the title
+    // bar as a drag handle and keep the tab strip for any other pages.
+    final sidebarOnly = tabType == DesktopTabType.main &&
+        isMotrixShell &&
+        state.value.tabs.every((tab) =>
+            tab.key == kTabLabelHomePage || tab.key == kTabLabelSettingPage);
     return Row(
       children: [
         Expanded(
             child: GestureDetector(
+                behavior: sidebarOnly ? HitTestBehavior.opaque : null,
                 // custom double tap handler
                 onTap: !isIncomingHomePage && showMaximize
                     ? () {
@@ -621,7 +628,7 @@ class _DesktopTabState extends State<DesktopTab>
                     setMovable(isMainWindow, false);
                   }
                 },
-                child: Row(
+                child: sidebarOnly ? const SizedBox.expand() : Row(
                   children: [
                     Offstage(
                         offstage: !isMacOS,

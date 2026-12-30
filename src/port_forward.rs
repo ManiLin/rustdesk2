@@ -74,6 +74,8 @@ pub async fn listen(
                     Ok(Some(stream)) => {
                         let interface = interface.clone();
                         tokio::spawn(async move {
+                            #[cfg(all(feature = "flutter", not(any(target_os = "android", target_os = "ios"))))]
+                            let _activity = crate::flutter::OUTGOING.start(&id);
                             if let Err(err) = run_forward(forward, stream).await {
                                 interface.msgbox("error", "Error", &err.to_string(), "");
                             }
@@ -159,7 +161,9 @@ async fn connect_and_login(
                                 }
                             }
                             Some(login_response::Union::PeerInfo(pi)) => {
-                                interface.handle_peer_info(pi);
+                                if !interface.handle_peer_info(pi) {
+                                    return Ok(None);
+                                }
                                 break;
                             }
                             _ => {}

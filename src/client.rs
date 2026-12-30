@@ -89,6 +89,8 @@ use crate::ui_session_interface::SessionPermissionConfig;
 
 pub use super::lang::*;
 
+#[cfg(all(feature = "flutter", not(any(target_os = "android", target_os = "ios"))))]
+pub(crate) mod activity;
 pub mod file_trait;
 pub mod helper;
 pub mod io_loop;
@@ -3886,7 +3888,8 @@ pub trait Interface: Send + Clone + 'static + Sized {
     fn send(&self, data: Data);
     fn msgbox(&self, msgtype: &str, title: &str, text: &str, link: &str);
     fn handle_login_error(&self, err: &str) -> bool;
-    fn handle_peer_info(&self, pi: PeerInfo);
+    /// True only after login and the connection-specific checks succeeded.
+    fn handle_peer_info(&self, pi: PeerInfo) -> bool;
     fn set_multiple_windows_session(&self, sessions: Vec<WindowsSession>);
     fn on_error(&self, err: &str) {
         self.msgbox("error", "Error", err, "");

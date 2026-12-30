@@ -10,6 +10,7 @@ import 'package:provider/provider.dart';
 
 import '../../common.dart';
 import '../../common/formatter/id_formatter.dart';
+import '../../common/motrix_activity.dart';
 import '../../models/peer_model.dart';
 import '../../models/platform_model.dart';
 import '../../desktop/widgets/material_mod_popup_menu.dart' as mod_menu;
@@ -135,39 +136,51 @@ class _PeerCardState extends State<_PeerCard>
     return peerTabShowNote(widget.tab) && peer.note.isNotEmpty;
   }
 
-  Widget _tileTitle(Peer peer, bool hasSubtitle) {
+  Widget _peerTitle(Peer peer, {bool hasSubtitle = true}) {
     final title = peer.alias.isEmpty ? formatID(peer.id) : peer.alias;
     final style = Theme.of(context).textTheme.titleSmall;
-    final titleStyle = hasSubtitle ? style : style?.copyWith(fontSize: 13, height: 1.15);
-    final suffix = RegExp(r'[0-9]+$').firstMatch(peer.alias);
-    if (suffix == null || suffix.start == 0) {
-      return Text(title,
-          style: titleStyle,
-          maxLines: hasSubtitle ? 1 : 2,
-          overflow: TextOverflow.ellipsis);
-    }
+    final titleStyle =
+        hasSubtitle ? style : style?.copyWith(fontSize: 13, height: 1.15);
+    final digits = RegExp(r'[0-9]+$').firstMatch(peer.alias);
+    // Machine names often differ only at the end, including suffixes like 4@ad.
+    final suffix = digits != null && digits.start > 0
+        ? digits.group(0)!
+        : isDesktop
+            ? title.characters.takeLast(5).toString()
+            : '';
+    final plain = Text(title,
+        style: titleStyle,
+        maxLines: isDesktop || hasSubtitle ? 1 : 2,
+        overflow: TextOverflow.ellipsis);
+    if (!isDesktop && suffix.isEmpty) return plain;
 
-    // Reserve space for the identifying digits even when the alias is clipped.
+    final split = title.length - suffix.length;
     return Tooltip(
       message: title,
       excludeFromSemantics: true,
       child: Semantics(
         label: title,
         excludeSemantics: true,
-        child: Row(children: [
-          Flexible(
-            child: Text(title.substring(0, suffix.start),
-                maxLines: 1, overflow: TextOverflow.ellipsis, style: titleStyle),
-          ),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 72),
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Text(suffix.group(0)!,
-                  style: titleStyle?.copyWith(fontWeight: FontWeight.bold)),
-            ),
-          ),
-        ]),
+        child: split == 0
+            ? plain
+            : Row(children: [
+                Flexible(
+                  child: Text(title.substring(0, split),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: titleStyle),
+                ),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 72),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(suffix,
+                        style: digits == null
+                            ? titleStyle
+                            : titleStyle?.copyWith(fontWeight: FontWeight.bold)),
+                  ),
+                ),
+              ]),
       ),
     );
   }
@@ -249,7 +262,10 @@ class _PeerCardState extends State<_PeerCard>
                     children: [
                       Row(children: [
                         getOnline(isPortrait ? 4 : 8, peer.online),
-                        Expanded(child: _tileTitle(peer, name.isNotEmpty || showNote)),
+                        Expanded(
+                          child: _peerTitle(peer,
+                              hasSubtitle: name.isNotEmpty || showNote),
+                        ),
                         // Tag colours next to the name (were drawn over the
                         // thumbnail corner).
                         ..._frontN(peer.tags, 4).map((t) => Container(
@@ -274,6 +290,7 @@ class _PeerCardState extends State<_PeerCard>
                                 child: Text(
                                   name,
                                   style: isPortrait ? null : greyStyle,
+                                  maxLines: isPortrait ? null : 1,
                                   textAlign: TextAlign.start,
                                   overflow: TextOverflow.ellipsis,
                                 ),
@@ -290,6 +307,7 @@ class _PeerCardState extends State<_PeerCard>
                                   child: Text(
                                     peer.note,
                                     style: isPortrait ? null : greyStyle,
+                                    maxLines: isPortrait ? null : 1,
                                     textAlign: TextAlign.start,
                                     overflow: TextOverflow.ellipsis,
                                   ).marginOnly(
@@ -405,6 +423,7 @@ class _PeerCardState extends State<_PeerCard>
                                         style: const TextStyle(
                                             color: Colors.white70,
                                             fontSize: 12),
+                                        maxLines: 1,
                                         textAlign: TextAlign.center,
                                         overflow: TextOverflow.ellipsis,
                                       ),
@@ -424,6 +443,7 @@ class _PeerCardState extends State<_PeerCard>
                                         style: const TextStyle(
                                             color: Colors.white38,
                                             fontSize: 10),
+                                        maxLines: 1,
                                         textAlign: TextAlign.center,
                                         overflow: TextOverflow.ellipsis,
                                       ),
@@ -446,12 +466,7 @@ class _PeerCardState extends State<_PeerCard>
                       Expanded(
                           child: Row(children: [
                         getOnline(8, peer.online),
-                        Expanded(
-                            child: Text(
-                          peer.alias.isEmpty ? formatID(peer.id) : peer.alias,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.titleSmall,
-                        )),
+                        Expanded(child: _peerTitle(peer)),
                       ]).paddingSymmetric(vertical: 8)),
                       checkBoxOrActionMoreLandscape(peer, isTile: false),
                     ],
@@ -1545,6 +1560,22 @@ void _rdpDialog(String id) async {
 }
 
 Widget getOnline(double rightPadding, bool online) {
+  if (isDesktop) {
+    final status = online
+        ? motrixText('Online', 'В сети')
+        : motrixText('Offline', 'Не в сети');
+    return Tooltip(
+      message: status,
+      child: Padding(
+        padding: EdgeInsets.only(right: rightPadding),
+        child: Icon(
+          online ? Icons.check_circle_rounded : Icons.remove_circle_outline,
+          size: 14,
+          color: online ? Colors.green : kColorWarn,
+        ),
+      ),
+    );
+  }
   return Tooltip(
       message: translate(online ? 'Online' : 'Offline'),
       waitDuration: const Duration(seconds: 1),

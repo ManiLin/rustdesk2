@@ -44,6 +44,18 @@ pub(crate) const APP_TYPE_CM: &str = "main";
 
 pub type FlutterSession = Arc<Session<FlutterHandler>>;
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub(crate) static OUTGOING: activity::Outgoing = activity::Outgoing::new(|active, peer| {
+    let event = json!({
+        "name": "outgoing_session",
+        "active": active,
+        "connected_peer": peer,
+    });
+    if push_global_event(APP_TYPE_MAIN, event.to_string()) == Some(false) {
+        log::warn!("Failed to notify the main window about outgoing sessions");
+    }
+});
+
 lazy_static::lazy_static! {
     pub(crate) static ref CUR_SESSION_ID: RwLock<SessionID> = Default::default(); // For desktop only
     static ref GLOBAL_EVENT_STREAM: RwLock<HashMap<String, StreamSink<String>>> = Default::default(); // rust to dart event channel

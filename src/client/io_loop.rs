@@ -60,6 +60,8 @@ use std::{
 
 pub struct Remote<T: InvokeUiSession> {
     handler: Session<T>,
+    #[cfg(all(feature = "flutter", not(any(target_os = "android", target_os = "ios"))))]
+    activity: Option<client::activity::Session<'static>>,
     audio_sender: MediaSender,
     receiver: mpsc::UnboundedReceiver<Data>,
     sender: mpsc::UnboundedSender<Data>,
@@ -110,6 +112,8 @@ impl<T: InvokeUiSession> Remote<T> {
     ) -> Self {
         Self {
             handler,
+            #[cfg(all(feature = "flutter", not(any(target_os = "android", target_os = "ios"))))]
+            activity: None,
             audio_sender: crate::client::start_audio_thread(),
             receiver,
             sender,
@@ -1383,7 +1387,15 @@ impl<T: InvokeUiSession> Remote<T> {
                                 return false;
                             }
                         }
-                        self.handler.handle_peer_info(pi);
+                        let _accepted = self.handler.handle_peer_info(pi);
+                        #[cfg(all(
+                            feature = "flutter",
+                            not(any(target_os = "android", target_os = "ios"))
+                        ))]
+                        if _accepted && self.activity.is_none() {
+                            self.activity =
+                                Some(crate::flutter::OUTGOING.start(&self.handler.get_id()));
+                        }
                         #[cfg(all(target_os = "windows", not(feature = "flutter")))]
                         self.check_clipboard_file_context();
                         if self.handler.is_default() {

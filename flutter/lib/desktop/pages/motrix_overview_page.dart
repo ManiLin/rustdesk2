@@ -2,16 +2,16 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common.dart';
+import 'package:flutter_hbb/common/connection_history.dart';
 import 'package:flutter_hbb/common/formatter/id_formatter.dart';
 import 'package:flutter_hbb/common/motrix_activity.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_setting_page.dart';
+import 'package:flutter_hbb/desktop/widgets/motrix_credentials.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_hbb/models/server_model.dart';
 import 'package:flutter_hbb/models/state_model.dart';
-import 'package:flutter_hbb/utils/multi_window_manager.dart';
 import 'package:get/get.dart';
 import 'package:provider/provider.dart';
 
@@ -21,7 +21,9 @@ class MotrixOverviewPage extends StatefulWidget {
   /// Help cards (update / install) shown above the cards.
   final Widget? banner;
 
-  const MotrixOverviewPage({Key? key, this.banner}) : super(key: key);
+  final bool showCredentials;
+
+  const MotrixOverviewPage({super.key, this.banner, required this.showCredentials});
 
   @override
   State<MotrixOverviewPage> createState() => _MotrixOverviewPageState();
@@ -29,15 +31,14 @@ class MotrixOverviewPage extends StatefulWidget {
 
 class _MotrixOverviewPageState extends State<MotrixOverviewPage> {
   Timer? _timer;
-  int _outgoing = 0;
   bool _today = true;
   String _version = '';
 
   @override
   void initState() {
     super.initState();
-    _timer = Timer.periodic(const Duration(seconds: 2), (_) => _refresh());
-    _refresh();
+    ConnectionActivity.outgoing.addListener(_refresh);
+    _scheduleMidnight();
     bind.mainGetVersion().then((v) {
       if (mounted) setState(() => _version = v);
     });
@@ -45,15 +46,22 @@ class _MotrixOverviewPageState extends State<MotrixOverviewPage> {
 
   @override
   void dispose() {
+    ConnectionActivity.outgoing.removeListener(_refresh);
     _timer?.cancel();
     super.dispose();
   }
 
   void _refresh() {
-    if (!mounted) return;
-    // Open remote desktop / file transfer / ... windows of this client.
-    final outgoing = rustDeskWinManager.getActiveWindows().length;
-    setState(() => _outgoing = outgoing);
+    if (mounted) setState(() {});
+  }
+
+  void _scheduleMidnight() {
+    final now = DateTime.now();
+    final tomorrow = DateTime(now.year, now.month, now.day + 1);
+    _timer = Timer(tomorrow.difference(now), () {
+      _refresh();
+      _scheduleMidnight();
+    });
   }
 
   Color get _text => Theme.of(context).textTheme.titleLarge?.color ?? Colors.white;
@@ -83,12 +91,31 @@ class _MotrixOverviewPageState extends State<MotrixOverviewPage> {
         if (trailing != null) trailing,
       ]);
 
+  Widget _cards(List<Widget> cards, {required double minWidth}) {
+    const gap = 16.0;
+    return LayoutBuilder(builder: (context, constraints) {
+      final width = constraints.maxWidth;
+      final fit = ((width + gap) / (minWidth + gap)).floor();
+      final columns = fit >= cards.length ? cards.length : (fit >= 2 ? 2 : 1);
+      final cardWidth = (width - gap * (columns - 1)) / columns;
+      return Wrap(
+        spacing: gap,
+        runSpacing: gap,
+        children: [
+          for (final card in cards) SizedBox(width: cardWidth, child: card),
+        ],
+      );
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final banner = widget.banner;
     return ChangeNotifierProvider.value(
       value: gFFI.serverModel,
       child: Consumer<ServerModel>(builder: (context, model, _) {
+        final now = DateTime.now();
+        final days = ConnectionActivity.history.days(now);
         return SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(16, 4, 12, 16),
           child: Column(
@@ -99,29 +126,25 @@ class _MotrixOverviewPageState extends State<MotrixOverviewPage> {
                       fontSize: 26, fontWeight: FontWeight.w700)),
               const SizedBox(height: 20),
               if (banner != null) banner,
-              Row(children: [
-                Expanded(child: _buildService()),
-                const SizedBox(width: 16),
-                Expanded(child: _buildAccessMode(model)),
-                const SizedBox(width: 16),
-                Expanded(
-                    child: _buildSessions(
-                        motrixText('Incoming', 'Входящие'),
-                        model.clients.length,
-                        const Color(0xFF8B7CF6))),
-                const SizedBox(width: 16),
-                Expanded(
-                    child: _buildSessions(motrixText('Outgoing', 'Исходящие'),
-                        _outgoing, const Color(0xFF38BDF8))),
-              ]),
+              _cards([
+                _buildService(),
+                _buildAccessMode(model),
+                Obx(() => Tooltip(
+                      message: motrixText('Incoming desktop sessions',
+                          'Входящие подключения к рабочему столу'),
+                      child: _buildSessions(motrixText('Incoming', 'Входящие'),
+                          stateGlobal.videoConnCount.value, const Color(0xFF8B7CF6)),
+                    )),
+                _buildSessions(motrixText('Outgoing', 'Исходящие'),
+                    ConnectionActivity.outgoing.value, const Color(0xFF38BDF8)),
+              ], minWidth: 216),
               const SizedBox(height: 16),
-              Row(children: [
-                Expanded(child: _buildDesktop(model)),
-                const SizedBox(width: 16),
-                Expanded(child: _buildConnections()),
-              ]),
+              _cards([
+                if (widget.showCredentials) _buildDesktop(model),
+                _buildConnections(now, days),
+              ], minWidth: 440),
               const SizedBox(height: 16),
-              _buildActivity(),
+              _buildActivity(now, days),
             ],
           ),
         );
@@ -250,6 +273,17 @@ class _MotrixOverviewPageState extends State<MotrixOverviewPage> {
     );
   }
 
+  String _sessionsLabel(int count) {
+    final last = count % 10;
+    final teens = count % 100 >= 11 && count % 100 <= 14;
+    final ru = !teens && last == 1
+        ? 'сеанс'
+        : !teens && last >= 2 && last <= 4
+            ? 'сеанса'
+            : 'сеансов';
+    return motrixText(count == 1 ? 'session' : 'sessions', ru);
+  }
+
   Widget _buildSessions(String title, int count, Color line) {
     return _card(
       height: 170,
@@ -268,7 +302,7 @@ class _MotrixOverviewPageState extends State<MotrixOverviewPage> {
                     style: const TextStyle(
                         fontSize: 30, fontWeight: FontWeight.w700)),
                 const SizedBox(width: 6),
-                Text(motrixText('sessions', 'сеансов'),
+                Text(_sessionsLabel(count),
                     style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w600,
@@ -293,95 +327,67 @@ class _MotrixOverviewPageState extends State<MotrixOverviewPage> {
     );
   }
 
-  Widget _stat(String value, String caption) => Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
+  Widget _accessDetail(String label, String value) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 5),
+      child: Wrap(
+        spacing: 8,
         children: [
+          Text(label, style: TextStyle(fontSize: 13, color: _text.withOpacity(0.75))),
           Text(value,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style:
-                  const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
-          Text(caption.toUpperCase(),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                  fontSize: 11,
-                  letterSpacing: 0.5,
-                  color: _text.withOpacity(0.6))),
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
         ],
-      );
+      ),
+    );
+  }
 
   Widget _buildDesktop(ServerModel model) {
     final method = model.verificationMethod;
     final methodText = method == kUsePermanentPassword
         ? motrixText('Permanent', 'Постоянный')
         : method == kUseBothPasswords
-            ? motrixText('Both', 'Оба')
+            ? motrixText('One-time or permanent', 'Одноразовый или постоянный')
             : motrixText('One-time', 'Одноразовый');
     final approveText = model.approveMode == 'click'
-        ? motrixText('Click', 'Щелчок')
+        ? motrixText('Manual approval', 'Вручную')
         : model.approveMode == 'password'
-            ? translate('Password')
-            : motrixText('Both', 'Оба');
-    final showOneTime = model.approveMode != 'click' &&
-        model.verificationMethod != kUsePermanentPassword;
-    final password = showOneTime ? model.serverPasswd.text : '-';
-    final divider = Container(
-        width: 1,
-        height: 34,
-        margin: const EdgeInsets.symmetric(horizontal: 14),
-        color: _text.withOpacity(0.1));
+            ? motrixText('Password only', 'Только по паролю')
+            : motrixText('Password or manual approval', 'По паролю или вручную');
     return _card(
-      height: 170,
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        _cardTitle(translate('Your Desktop'),
-            trailing: Tooltip(
-              message: translate('Copy to clipboard'),
-              child: InkWell(
-                borderRadius: BorderRadius.circular(8),
-                onTap: () {
-                  Clipboard.setData(ClipboardData(
-                      text:
-                          '${translate('ID')}: ${model.serverId.text}\n${translate('Password')}: $password'));
-                  showToast(translate('Copied'));
-                },
-                child: Icon(Icons.copy_rounded,
-                    size: 16, color: _text.withOpacity(0.78)),
-              ),
-            )),
-        const SizedBox(height: 8),
-        Text(model.serverId.text,
-            maxLines: 1,
-            style: const TextStyle(
-                fontSize: 30, fontWeight: FontWeight.w700, letterSpacing: 0.6)),
-        const Spacer(),
-        Row(children: [
-          Flexible(child: _stat(password, translate('Password'))),
-          divider,
-          Flexible(child: _stat(methodText, motrixText('Password type', 'Тип пароля'))),
-          divider,
-          Flexible(child: _stat(approveText, motrixText('Approval', 'Подтверждение'))),
-        ]),
-      ]),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 154),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _cardTitle(translate('Your Desktop')),
+            MotrixCredentials(model: model),
+            Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              if (model.approveMode != 'click')
+                _accessDetail(motrixText('Password type', 'Тип пароля'), methodText),
+              _accessDetail(motrixText('Approval', 'Подтверждение'), approveText),
+            ]),
+          ],
+        ),
+      ),
     );
   }
 
-  Widget _buildConnections() {
-    final days = ConnectionActivity.days();
+  Widget _buildConnections(DateTime now, Map<String, int> days) {
     final count = _today
-        ? (days[ConnectionActivity.dayKey(DateTime.now())] ?? 0)
+        ? (days[ConnectionHistory.dayKey(now)] ?? 0)
         : days.values.fold<int>(0, (a, b) => a + b);
-    final last = ConnectionActivity.last();
-    String lastText = motrixText('No connections yet', 'Подключений пока не было');
-    if (last != null && last['id'] is String && last['ts'] is int) {
-      final id = last['id'] as String;
+    final last = ConnectionActivity.history.last(now, todayOnly: _today);
+    String lastText = _today
+        ? motrixText('No connections today', 'Сегодня подключений не было')
+        : motrixText('No connections in the past year', 'За год подключений не было');
+    if (last != null) {
+      final id = last.id;
       final alias = getPeerAliasForTab(id);
-      final ts = DateTime.fromMillisecondsSinceEpoch(last['ts'] as int);
+      final ts = last.time;
       final time =
           '${ts.hour.toString().padLeft(2, '0')}:${ts.minute.toString().padLeft(2, '0')}';
-      final sameDay = ConnectionActivity.dayKey(ts) ==
-          ConnectionActivity.dayKey(DateTime.now());
+      final sameDay = ConnectionHistory.dayKey(ts) == ConnectionHistory.dayKey(now);
       final when = sameDay
           ? time
           : '${ts.day.toString().padLeft(2, '0')}.${ts.month.toString().padLeft(2, '0')}, $time';
@@ -409,7 +415,7 @@ class _MotrixOverviewPageState extends State<MotrixOverviewPage> {
           ),
         );
     return _card(
-      height: 170,
+      height: 186,
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         _cardTitle(motrixText('Connections', 'Подключения'),
             trailing: Container(
@@ -421,7 +427,7 @@ class _MotrixOverviewPageState extends State<MotrixOverviewPage> {
               child: Row(mainAxisSize: MainAxisSize.min, children: [
                 segment(motrixText('Today', 'Сегодня'), _today,
                     () => setState(() => _today = true)),
-                segment(motrixText('All time', 'За всё время'), !_today,
+                segment(motrixText('Past year', 'За год'), !_today,
                     () => setState(() => _today = false)),
               ]),
             )),
@@ -437,7 +443,7 @@ class _MotrixOverviewPageState extends State<MotrixOverviewPage> {
     );
   }
 
-  Widget _buildActivity() {
+  Widget _buildActivity(DateTime now, Map<String, int> days) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final scale = isDark
         ? const [
@@ -454,7 +460,6 @@ class _MotrixOverviewPageState extends State<MotrixOverviewPage> {
             Color(0xFF3AA6BC),
             Color(0xFF16829C)
           ];
-    final days = ConnectionActivity.days();
     final maxCount = days.values.fold<int>(0, (a, b) => a > b ? a : b);
     int level(int n) {
       if (n <= 0 || maxCount <= 0) return 0;
@@ -473,18 +478,18 @@ class _MotrixOverviewPageState extends State<MotrixOverviewPage> {
     ];
     final isRu = motrixText('en', 'ru') == 'ru';
     final dayLabels = isRu
-        ? const ['', 'Пн', '', 'Ср', '', 'Пт', '']
-        : const ['', 'Mon', '', 'Wed', '', 'Fri', ''];
+        ? const ['Пн', '', 'Ср', '', 'Пт', '', '']
+        : const ['Mon', '', 'Wed', '', 'Fri', '', ''];
     final captionStyle = TextStyle(fontSize: 11, color: _text.withOpacity(0.78));
 
     return _card(
       child: LayoutBuilder(builder: (context, constraints) {
         const labelWidth = 30.0;
-        final weeks = math
-            .min(52, ((constraints.maxWidth - labelWidth) / (cell + gap)).floor())
-            .clamp(1, 52);
-        final now = DateTime.now();
-        final today = DateTime(now.year, now.month, now.day);
+        final weeks = ((constraints.maxWidth - labelWidth) / (cell + gap))
+            .floor()
+            .clamp(1, 53);
+        final today = DateTime.utc(now.year, now.month, now.day);
+        final oldest = today.subtract(const Duration(days: 364));
         // Monday of the current week, then go back `weeks - 1` weeks.
         final firstMonday = today
             .subtract(Duration(days: today.weekday - 1))
@@ -509,14 +514,14 @@ class _MotrixOverviewPageState extends State<MotrixOverviewPage> {
             child: Column(
               children: List.generate(7, (d) {
                 final day = weekStart.add(Duration(days: d));
-                final future = day.isAfter(today);
-                final n = days[ConnectionActivity.dayKey(day)] ?? 0;
+                final outsidePeriod = day.isAfter(today) || day.isBefore(oldest);
+                final n = days[ConnectionHistory.dayKey(day)] ?? 0;
                 return Container(
                   width: cell,
                   height: cell,
                   margin: const EdgeInsets.only(bottom: gap),
                   decoration: BoxDecoration(
-                    color: future ? Colors.transparent : scale[level(n)],
+                    color: outsidePeriod ? Colors.transparent : scale[level(n)],
                     borderRadius: BorderRadius.circular(2),
                   ),
                 );

@@ -31,6 +31,13 @@ class DesktopTabPage extends StatefulWidget {
           page: DesktopSettingPage(
             key: const ValueKey(kTabLabelSettingPage),
             initialTabkey: initialPage,
+            onClose: isMotrixShell
+                ? () {
+                    final index = tabController.state.value.tabs
+                        .indexWhere((tab) => tab.key == kTabLabelSettingPage);
+                    if (index >= 0) tabController.remove(index);
+                  }
+                : null,
           )));
     } catch (e) {
       debugPrintStack(label: '$e');

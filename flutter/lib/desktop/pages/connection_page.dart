@@ -118,6 +118,7 @@ class _OnlineStatusWidgetState extends State<OnlineStatusWidget> {
         );
 
     basicWidget() => Row(
+          mainAxisSize: widget.compact ? MainAxisSize.min : MainAxisSize.max,
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             Container(
@@ -133,10 +134,16 @@ class _OnlineStatusWidgetState extends State<OnlineStatusWidget> {
                         : Color.fromARGB(255, 224, 79, 95)),
               ),
             ).marginSymmetric(horizontal: widget.compact ? 10 : em),
-            Container(
-              width: isIncomingOnly ? 226 : null,
-              child: _buildConnStatusMsg(),
-            ),
+            if (widget.compact)
+              Flexible(
+                child: FittedBox(
+                    fit: BoxFit.scaleDown, child: _buildConnStatusMsg()),
+              )
+            else
+              SizedBox(
+                width: isIncomingOnly ? 226 : null,
+                child: _buildConnStatusMsg(),
+              ),
             // stop
             if (!isIncomingOnly) startServiceWidget(),
             // ready && public
@@ -441,19 +448,18 @@ class _ConnectionPageState extends State<ConnectionPage>
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(20, 8, 16, 12),
-          child: Row(
-            children: [
-              Expanded(
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: sideCard == null
-                      ? const SizedBox.shrink()
-                      : SingleChildScrollView(
-                          scrollDirection: Axis.horizontal, child: sideCard),
-                ),
-              ),
-              if (!isOutgoingOnly) OnlineStatusWidget(compact: true),
-            ],
+          child: SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                if (sideCard != null) sideCard,
+                if (!isOutgoingOnly) OnlineStatusWidget(compact: true),
+              ],
+            ),
           ),
         ),
       ],
@@ -465,11 +471,14 @@ class _ConnectionPageState extends State<ConnectionPage>
       BuildContext context, Widget idField, Widget connectButtons) {
     if (isMotrixShell) {
       // Quick connect in the Motrix page header.
-      return Row(mainAxisSize: MainAxisSize.min, children: [
-        SizedBox(width: 200, child: idField),
-        const SizedBox(width: 8),
-        connectButtons,
-      ]);
+      return ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Flexible(child: SizedBox(width: 200, child: idField)),
+          const SizedBox(width: 8),
+          connectButtons,
+        ]),
+      );
     }
     final labelStyle = TextStyle(
         fontSize: 14,
@@ -561,26 +570,9 @@ class _ConnectionPageState extends State<ConnectionPage>
                       );
                       _autocompleteOpts = [emptyPeer];
                     } else {
-                      String textWithoutSpaces =
-                          textEditingValue.text.replaceAll(" ", "");
-                      if (int.tryParse(textWithoutSpaces) != null) {
-                        textEditingValue = TextEditingValue(
-                          text: textWithoutSpaces,
-                          selection: textEditingValue.selection,
-                        );
-                      }
-                      String textToFind = textEditingValue.text.toLowerCase();
-                      _autocompleteOpts = _allPeersLoader.peers
-                          .where((peer) =>
-                              peer.id.toLowerCase().contains(textToFind) ||
-                              peer.username
-                                  .toLowerCase()
-                                  .contains(textToFind) ||
-                              peer.hostname
-                                  .toLowerCase()
-                                  .contains(textToFind) ||
-                              peer.alias.toLowerCase().contains(textToFind))
-                          .toList();
+                      final query = PeerQuery(textEditingValue.text);
+                      _autocompleteOpts =
+                          _allPeersLoader.peers.where(query.matches).toList();
                       _allPeersLoader.queryOnlines(_autocompleteOpts);
                     }
                     return _autocompleteOpts;

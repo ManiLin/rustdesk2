@@ -5,6 +5,31 @@ import 'platform_model.dart';
 // ignore: depend_on_referenced_packages
 import 'package:collection/collection.dart';
 
+/// The device list and quick connect use the same numeric ID grouping rules.
+class PeerQuery {
+  final String _text;
+  final String _id;
+  final bool includeNote;
+
+  PeerQuery(String input, {this.includeNote = false})
+      : _text = input.trim().toLowerCase(),
+        _id = _normalizeId(input);
+
+  static String _normalizeId(String input) {
+    final text = input.trim().toLowerCase();
+    final compact = text.replaceAll(RegExp(r'\s+'), '');
+    return RegExp(r'^\d+$').hasMatch(compact) ? compact : text;
+  }
+
+  bool matches(Peer peer) =>
+      _text.isEmpty ||
+      peer.id.toLowerCase().contains(_id) ||
+      peer.username.toLowerCase().contains(_text) ||
+      peer.hostname.toLowerCase().contains(_text) ||
+      peer.alias.toLowerCase().contains(_text) ||
+      (includeNote && peer.note.toLowerCase().contains(_text));
+}
+
 class Peer {
   final String id;
   String hash; // personal ab hash password

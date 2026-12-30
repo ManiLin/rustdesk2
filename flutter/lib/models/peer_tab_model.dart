@@ -120,6 +120,7 @@ class PeerTabModel with ChangeNotifier {
   setCurrentTab(int index) {
     if (_currentTab != index) {
       _currentTab = index;
+      _currentTabCachedPeers = [];
       notifyListeners();
     }
   }
@@ -188,11 +189,12 @@ class PeerTabModel with ChangeNotifier {
   // So, we need to reduce the calls to "notifyListeners()" only when necessary.
   // A better way is to use a new model.
   setCurrentTabCachedPeers(List<Peer> peers) {
+    final tab = _currentTab;
     Future.delayed(Duration.zero, () {
-      final isPreEmpty = _currentTabCachedPeers.isEmpty;
+      if (tab != _currentTab) return;
+      final previousCount = _currentTabCachedPeers.length;
       _currentTabCachedPeers = peers;
-      final isNowEmpty = _currentTabCachedPeers.isEmpty;
-      if (isPreEmpty != isNowEmpty) {
+      if (previousCount != peers.length) {
         notifyListeners();
       }
     });

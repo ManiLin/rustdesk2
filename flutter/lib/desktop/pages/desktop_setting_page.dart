@@ -28,8 +28,10 @@ import '../../common/widgets/dialog.dart';
 import '../../common/widgets/login.dart';
 
 const double _kTabWidth = 200;
+const double _kCompactTabWidth = 72;
 const double _kTabHeight = 42;
 const double _kCardFixedWidth = 540;
+double get _cardWidth => isMotrixShell ? double.infinity : _kCardFixedWidth;
 const double _kCardLeftMargin = 15;
 const double _kContentHMargin = 15;
 const double _kContentHSubMargin = _kContentHMargin + 33;
@@ -62,6 +64,7 @@ enum SettingsTabKey {
 
 class DesktopSettingPage extends StatefulWidget {
   final SettingsTabKey initialTabkey;
+  final VoidCallback? onClose;
   static final List<SettingsTabKey> tabKeys = [
     SettingsTabKey.general,
     if (!isWeb &&
@@ -82,7 +85,8 @@ class DesktopSettingPage extends StatefulWidget {
     SettingsTabKey.about,
   ];
 
-  DesktopSettingPage({Key? key, required this.initialTabkey}) : super(key: key);
+  DesktopSettingPage({Key? key, required this.initialTabkey, this.onClose})
+      : super(key: key);
 
   @override
   State<DesktopSettingPage> createState() =>
@@ -117,6 +121,7 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
         AutomaticKeepAliveClientMixin,
         WidgetsBindingObserver {
   late PageController controller;
+  final _sectionsScroll = ScrollController();
   late Rx<SettingsTabKey> selectedTab;
 
   @override
@@ -168,11 +173,13 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
 
   @override
   void dispose() {
-    super.dispose();
     Get.delete<PageController>(tag: _kSettingPageControllerTag);
-    Get.delete<RxInt>(tag: _kSettingPageTabKeyTag);
+    Get.delete<Rx<SettingsTabKey>>(tag: _kSettingPageTabKeyTag);
     WidgetsBinding.instance.removeObserver(this);
     _videoConnTimer?.cancel();
+    controller.dispose();
+    _sectionsScroll.dispose();
+    super.dispose();
   }
 
   List<_TabInfo> _settingTabs() {
@@ -275,17 +282,34 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
   @override
   Widget build(BuildContext context) {
     super.build(context);
+    final pages = PageView(
+      controller: controller,
+      physics: const NeverScrollableScrollPhysics(),
+      children: _children(),
+    );
     return Scaffold(
       // Same surface as the home navigation rail.
       backgroundColor: Theme.of(context).cardColor,
-      body: _buildBlock(
-        children: <Widget>[
+      body: LayoutBuilder(builder: (context, constraints) {
+        const minContent = _kCardFixedWidth + 2 * _kCardLeftMargin;
+        final compact = isMotrixShell &&
+            constraints.maxWidth < _kTabWidth + 1 + minContent;
+        final menuWidth = compact ? _kCompactTabWidth : _kTabWidth;
+        final available = constraints.maxWidth - menuWidth - 1;
+        return _buildBlock(children: [
           SizedBox(
-            width: _kTabWidth,
+            width: menuWidth,
             child: Column(
               children: [
-                _header(context),
-                Flexible(child: _listView(tabs: _settingTabs())),
+                _header(context, compact),
+                Flexible(
+                  child: ListView(
+                    controller: _sectionsScroll,
+                    children: [
+                      for (final tab in _settingTabs()) _listItem(tab, compact),
+                    ],
+                  ),
+                ),
               ],
             ),
           ),
@@ -293,19 +317,28 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
           Expanded(
             child: Container(
               color: Theme.of(context).scaffoldBackgroundColor,
-              child: PageView(
-                controller: controller,
-                physics: NeverScrollableScrollPhysics(),
-                children: _children(),
-              ),
+              // Keep complex rows (quality sliders, port fields) reachable
+              // even when a narrow window cannot fit their minimum width.
+              child: isMotrixShell
+                  ? Center(
+                      child: SingleChildScrollView(
+                        primary: false,
+                        scrollDirection: Axis.horizontal,
+                        child: SizedBox(
+                          width: available.clamp(minContent, 1120.0).toDouble(),
+                          child: pages.paddingOnly(right: _kCardLeftMargin),
+                        ),
+                      ),
+                    )
+                  : pages,
             ),
           )
-        ],
-      ),
+        ]);
+      }),
     );
   }
 
-  Widget _header(BuildContext context) {
+  Widget _header(BuildContext context, bool compact) {
     final settingsText = Text(
       translate('Settings'),
       textAlign: TextAlign.left,
@@ -315,6 +348,22 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
         fontWeight: FontWeight.w500,
       ),
     );
+    if (widget.onClose != null) {
+      return SizedBox(
+        height: 62,
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            if (!compact) Expanded(child: settingsText.marginOnly(left: 20)),
+            IconButton(
+              icon: const Icon(Icons.close, size: 18),
+              tooltip: translate('Close'),
+              onPressed: widget.onClose,
+            ),
+          ],
+        ),
+      );
+    }
     return Row(
       children: [
         if (isWeb)
@@ -344,17 +393,10 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
     );
   }
 
-  Widget _listView({required List<_TabInfo> tabs}) {
-    final scrollController = ScrollController();
-    return ListView(
-      controller: scrollController,
-      children: tabs.map((tab) => _listItem(tab: tab)).toList(),
-    );
-  }
-
   /// Settings section item: a pill like the home navigation menu.
-  Widget _listItem({required _TabInfo tab}) {
-    return Obx(() {
+  Widget _listItem(_TabInfo tab, bool compact) {
+    final label = translate(tab.label);
+    final item = Obx(() {
       bool selected = tab.key == selectedTab.value;
       final primary = Theme.of(context).colorScheme.primary;
       return Padding(
@@ -375,7 +417,8 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
             },
             child: Container(
               constraints: const BoxConstraints(minHeight: _kTabHeight),
-              padding: const EdgeInsets.only(top: 6, right: 10, bottom: 6),
+              padding: EdgeInsets.only(
+                  top: 6, right: compact ? 4 : 10, bottom: 6),
               decoration: BoxDecoration(
                 color: selected
                     ? MyTheme.tabbar(context).selectedTabBackgroundColor
@@ -396,21 +439,23 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
                   color: selected ? primary : null,
                   size: 20,
                 ).marginOnly(left: 10, right: 10),
-                Expanded(
-                  child: Text(
-                    translate(tab.label),
-                    style: TextStyle(
-                        fontWeight:
-                            selected ? FontWeight.w700 : FontWeight.w500,
-                        fontSize: _kContentFontSize),
+                if (!compact)
+                  Expanded(
+                    child: Text(
+                      label,
+                      style: TextStyle(
+                          fontWeight:
+                              selected ? FontWeight.w700 : FontWeight.w500,
+                          fontSize: _kContentFontSize),
+                    ),
                   ),
-                ),
               ]),
             ),
           ),
         ),
       );
     });
+    return compact ? Tooltip(message: label, child: item) : item;
   }
 }
 
@@ -2612,7 +2657,7 @@ Widget _Card(
     children: [
       Flexible(
         child: SizedBox(
-          width: _kCardFixedWidth,
+          width: _cardWidth,
           child: Card(
             child: Column(
               children: [
@@ -2966,7 +3011,7 @@ Widget _lock(
         children: [
           Flexible(
             child: SizedBox(
-              width: _kCardFixedWidth,
+              width: _cardWidth,
               child: Card(
                 child: ElevatedButton(
                   child: SizedBox(

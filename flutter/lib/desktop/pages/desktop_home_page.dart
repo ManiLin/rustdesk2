@@ -15,6 +15,7 @@ import 'package:flutter_hbb/desktop/pages/connection_page.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_setting_page.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_tab_page.dart';
 import 'package:flutter_hbb/desktop/pages/motrix_overview_page.dart';
+import 'package:flutter_hbb/desktop/widgets/motrix_credentials.dart';
 import 'package:flutter_hbb/desktop/widgets/motrix_sidebar.dart';
 import 'package:flutter_hbb/desktop/widgets/update_progress.dart';
 import 'package:flutter_hbb/models/peer_tab_model.dart';
@@ -99,19 +100,27 @@ class _DesktopHomePageState extends State<DesktopHomePage>
       // their state when switching to the overview and back.
       return Container(
         color: Theme.of(context).scaffoldBackgroundColor,
-        child: Obx(() => IndexedStack(
-              index: MotrixSidebar.overviewSelected.value ? 0 : 1,
-              children: [
-                MotrixOverviewPage(banner: helpBanner()),
-                ConnectionPage(
-                  homeLayout: true,
-                  sideCard: bind.isOutgoingOnly()
-                      ? null
-                      : _buildDesktopPills(context),
-                  banner: helpBanner(),
-                ),
-              ],
-            )),
+        child: Obx(() {
+          final overview = MotrixSidebar.overviewSelected.value;
+          // Mount the credentials only on the active page. A revealed password
+          // must not survive navigation even though both pages stay alive.
+          final showCredentials = isInHomePage() && !bind.isOutgoingOnly();
+          return IndexedStack(
+            index: overview ? 0 : 1,
+            children: [
+              MotrixOverviewPage(
+                banner: helpBanner(),
+                showCredentials: showCredentials && overview,
+              ),
+              ConnectionPage(
+                homeLayout: true,
+                sideCard:
+                    showCredentials && !overview ? _buildDesktopPills() : null,
+                banner: helpBanner(),
+              ),
+            ],
+          );
+        }),
       );
     }
     return Row(
@@ -185,70 +194,17 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     );
   }
 
-  /// Motrix status bar pills: this device's ID and one-time password.
-  Widget _buildDesktopPills(BuildContext context) {
-    final textColor = Theme.of(context).textTheme.titleLarge?.color;
-    final caption = TextStyle(fontSize: 12, color: textColor?.withOpacity(0.6));
-    const value = TextStyle(fontSize: 12, fontWeight: FontWeight.w600);
-    void copy(String text) {
-      Clipboard.setData(ClipboardData(text: text));
-      showToast(translate("Copied"));
-    }
-
-    Widget pill(List<Widget> children) => Container(
-          height: 30,
-          padding: const EdgeInsets.only(left: 12, right: 4),
-          margin: const EdgeInsets.only(right: 8),
-          decoration: BoxDecoration(
-            color: homeFillColor(context),
-            borderRadius: BorderRadius.circular(999),
-          ),
-          child: Row(mainAxisSize: MainAxisSize.min, children: children),
-        );
-    Widget icon(IconData data, String tip, VoidCallback onTap) => Tooltip(
-          message: tip,
-          child: InkWell(
-            borderRadius: BorderRadius.circular(999),
-            onTap: onTap,
-            child: SizedBox(
-                width: 24,
-                height: 24,
-                child: Icon(data, size: 14, color: textColor?.withOpacity(0.8))),
-          ),
-        );
-
-    return ChangeNotifierProvider.value(
-      value: gFFI.serverModel,
-      child: Consumer<ServerModel>(builder: (context, model, _) {
-        final showOneTime = model.approveMode != 'click' &&
-            model.verificationMethod != kUsePermanentPassword;
-        return Row(mainAxisSize: MainAxisSize.min, children: [
-          pill([
-            Text(translate('ID'), style: caption),
-            const SizedBox(width: 8),
-            Text(model.serverId.text,
-                style: value.copyWith(letterSpacing: 0.4)),
-            const SizedBox(width: 4),
-            icon(Icons.copy_rounded, translate('Copy to clipboard'),
-                () => copy(model.serverId.text)),
-          ]),
-          pill([
-            Text(translate('Password'), style: caption),
-            const SizedBox(width: 8),
-            Text(showOneTime ? model.serverPasswd.text : '-', style: value),
-            const SizedBox(width: 4),
-            if (showOneTime)
-              icon(Icons.refresh_rounded, translate('Refresh Password'),
-                  () => bind.mainUpdateTemporaryPassword()),
-            if (!bind.isDisableSettings())
-              icon(Icons.edit_outlined, translate('Change Password'),
-                  () => DesktopSettingPage.switch2page(SettingsTabKey.safety)),
-            if (showOneTime)
-              icon(Icons.copy_rounded, translate('Copy to clipboard'),
-                  () => copy(model.serverPasswd.text)),
-          ]),
-        ]);
-      }),
+  Widget _buildDesktopPills() {
+    return ListenableBuilder(
+      listenable: Listenable.merge([gFFI.peerTabModel, gFFI.serverModel]),
+      builder: (context, _) => MotrixCredentials(
+        key: ValueKey(gFFI.peerTabModel.currentTab),
+        model: gFFI.serverModel,
+        compact: true,
+        onEdit: bind.isDisableSettings()
+            ? null
+            : () => DesktopSettingPage.switch2page(SettingsTabKey.safety),
+      ),
     );
   }
 

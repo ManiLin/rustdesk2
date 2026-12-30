@@ -12,8 +12,9 @@ import 'package:get/get.dart';
 import 'package:provider/provider.dart';
 import 'package:window_manager/window_manager.dart';
 
-const double _kExpandedWidth = 210;
+const double _kExpandedWidth = 248;
 const double _kCollapsedWidth = 64;
+const double _kCompactWindowWidth = 1100;
 
 /// Left sidebar of the Motrix-style main window: app header (logo, collapse,
 /// new connection), peer sections and settings. It lives outside the tab
@@ -32,8 +33,9 @@ class MotrixSidebar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final compact = MediaQuery.sizeOf(context).width < _kCompactWindowWidth;
     return Obx(() {
-      final isCollapsed = collapsed.value;
+      final isCollapsed = compact || collapsed.value;
       final selectedKey = () {
         final state = tabController.state.value;
         if (state.selected < 0 || state.selected >= state.tabs.length) {
@@ -41,52 +43,39 @@ class MotrixSidebar extends StatelessWidget {
         }
         return state.tabs[state.selected].key;
       }();
-      return AnimatedContainer(
-        duration: const Duration(milliseconds: 160),
+      return Container(
         width: isCollapsed ? _kCollapsedWidth : _kExpandedWidth,
         padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _buildHeader(context, isCollapsed),
-            const SizedBox(height: 16),
-            _MotrixNavItem(
-              icon: Icons.space_dashboard_outlined,
-              label: motrixText('Overview', 'Обзор'),
-              collapsed: isCollapsed,
-              selected:
-                  selectedKey == kTabLabelHomePage && overviewSelected.value,
-              onTap: () {
-                _showHome();
-                overviewSelected.value = true;
-              },
-            ),
-            ChangeNotifierProvider.value(
-              value: gFFI.peerTabModel,
-              child: Consumer<PeerTabModel>(
-                builder: (context, model, _) => Column(
+            Expanded(
+              child: SingleChildScrollView(
+                primary: false,
+                child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: model.visibleEnabledOrderedIndexs
-                      .map((t) => _MotrixNavItem(
-                            icon: model.tabIcon(t),
-                            label: model.tabTooltip(t),
-                            collapsed: isCollapsed,
-                            selected: selectedKey == kTabLabelHomePage &&
-                                !overviewSelected.value &&
-                                model.currentTab == t,
-                            onTap: isOptionFixed(kOptionPeerTabIndex)
-                                ? null
-                                : () {
-                                    _showHome();
-                                    overviewSelected.value = false;
-                                    selectPeerTab(t);
-                                  },
-                          ))
-                      .toList(),
+                  children: [
+                    _buildHeader(context, isCollapsed, compact),
+                    const SizedBox(height: 16),
+                    _MotrixNavItem(
+                      icon: Icons.space_dashboard_outlined,
+                      label: motrixText('Overview', 'Обзор'),
+                      collapsed: isCollapsed,
+                      selected: selectedKey == kTabLabelHomePage &&
+                          overviewSelected.value,
+                      onTap: () {
+                        _showHome();
+                        overviewSelected.value = true;
+                      },
+                    ),
+                    _peerSections(
+                      isCollapsed,
+                      selectedKey == kTabLabelHomePage && !overviewSelected.value,
+                    ),
+                  ],
                 ),
               ),
             ),
-            const Spacer(),
             if (!bind.isDisableSettings()) ...[
               Divider(
                   height: 9,
@@ -106,8 +95,37 @@ class MotrixSidebar extends StatelessWidget {
     });
   }
 
-  Widget _buildHeader(BuildContext context, bool isCollapsed) {
+  Widget _peerSections(bool isCollapsed, bool active) {
+    final fixed = isOptionFixed(kOptionPeerTabIndex);
+    return ChangeNotifierProvider.value(
+      value: gFFI.peerTabModel,
+      child: Consumer<PeerTabModel>(
+        builder: (context, model, _) => Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final t in model.visibleEnabledOrderedIndexs)
+              _MotrixNavItem(
+                icon: model.tabIcon(t),
+                label: model.tabTooltip(t),
+                collapsed: isCollapsed,
+                selected: active && model.currentTab == t,
+                onTap: fixed && model.currentTab != t
+                    ? null
+                    : () {
+                        _showHome();
+                        overviewSelected.value = false;
+                        if (!fixed) selectPeerTab(t);
+                      },
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildHeader(BuildContext context, bool isCollapsed, bool compact) {
     final fg = _foreground(context);
+    final appName = bind.mainGetAppNameSync();
     final toggle = _HeaderButton(
       icon: isCollapsed ? Icons.view_sidebar_outlined : Icons.vertical_split_outlined,
       tooltip: translate(isCollapsed ? 'Show Toolbar' : 'Hide Toolbar'),
@@ -132,33 +150,37 @@ class MotrixSidebar extends StatelessWidget {
       child: isCollapsed
           // Collapsed: app icon on top, the buttons below it.
           ? Column(mainAxisSize: MainAxisSize.min, children: [
-              SizedBox(height: 36, child: Center(child: loadIcon(24))),
+              Tooltip(
+                message: appName,
+                child: SizedBox(height: 36, child: Center(child: loadIcon(24))),
+              ),
               const SizedBox(height: 6),
-              toggle,
-              const SizedBox(height: 2),
+              if (!compact) ...[toggle, const SizedBox(height: 2)],
               newConnection,
             ])
           : SizedBox(
-        height: 36,
-        child: Row(
+              height: 36,
+              child: Row(
                 children: [
                   loadIcon(18).marginOnly(left: 4, right: 8),
                   Expanded(
-                    child: Text(
-                      bind.mainGetAppNameSync(),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: fg),
+                    child: FittedBox(
+                      alignment: Alignment.centerLeft,
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        appName,
+                        style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: fg),
+                      ),
                     ),
                   ),
                   toggle,
                   newConnection,
                 ],
               ),
-      ),
+            ),
     );
   }
 }
@@ -195,8 +217,8 @@ class _HeaderButton extends StatelessWidget {
   }
 }
 
-/// Motrix nav item: 40px, radius 10, translucent white fill when selected.
-class _MotrixNavItem extends StatefulWidget {
+/// Motrix nav item with room for wrapped labels and keyboard focus.
+class _MotrixNavItem extends StatelessWidget {
   final IconData icon;
   final String label;
   final bool selected;
@@ -212,59 +234,49 @@ class _MotrixNavItem extends StatefulWidget {
   });
 
   @override
-  State<_MotrixNavItem> createState() => _MotrixNavItemState();
-}
-
-class _MotrixNavItemState extends State<_MotrixNavItem> {
-  bool _hover = false;
-
-  @override
   Widget build(BuildContext context) {
     final fg = _foreground(context);
-    final background = widget.selected
-        ? fg.withOpacity(0.14)
-        : (_hover ? fg.withOpacity(0.08) : Colors.transparent);
+    final radius = BorderRadius.circular(10);
     final item = Padding(
       padding: const EdgeInsets.only(bottom: 4),
-      child: MouseRegion(
-        onEnter: (_) => setState(() => _hover = true),
-        onExit: (_) => setState(() => _hover = false),
-        child: GestureDetector(
-          onTap: widget.onTap,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 160),
-            height: 40,
-            padding: EdgeInsets.symmetric(horizontal: widget.collapsed ? 0 : 12),
-            decoration: BoxDecoration(
-              color: background,
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Row(
-              mainAxisAlignment: widget.collapsed
-                  ? MainAxisAlignment.center
-                  : MainAxisAlignment.start,
-              children: [
-                Icon(widget.icon, size: 18, color: fg),
-                if (!widget.collapsed) ...[
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      widget.label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                          fontSize: 15, fontWeight: FontWeight.w500, color: fg),
+      child: Semantics(
+        selected: selected,
+        button: true,
+        child: Material(
+          color: selected ? fg.withOpacity(0.14) : Colors.transparent,
+          borderRadius: radius,
+          child: InkWell(
+            onTap: onTap,
+            hoverColor: fg.withOpacity(0.08),
+            focusColor: fg.withOpacity(0.12),
+            borderRadius: radius,
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 40),
+              padding: EdgeInsets.symmetric(
+                  horizontal: collapsed ? 0 : 12, vertical: 6),
+              child: Row(
+                mainAxisAlignment: collapsed
+                    ? MainAxisAlignment.center
+                    : MainAxisAlignment.start,
+                children: [
+                  Icon(icon, size: 18, color: fg),
+                  if (!collapsed) ...[
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        label,
+                        style: TextStyle(
+                            fontSize: 15, fontWeight: FontWeight.w500, color: fg),
+                      ),
                     ),
-                  ),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
         ),
       ),
     );
-    return widget.collapsed
-        ? Tooltip(message: widget.label, child: item)
-        : item;
+    return collapsed ? Tooltip(message: label, child: item) : item;
   }
 }

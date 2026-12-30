@@ -1795,7 +1795,7 @@ impl<T: InvokeUiSession> Interface for Session<T> {
         self.ui_handler.set_multiple_windows_session(sessions);
     }
 
-    fn handle_peer_info(&self, mut pi: PeerInfo) {
+    fn handle_peer_info(&self, mut pi: PeerInfo) -> bool {
         log::debug!("handle_peer_info :{:?}", pi);
         self.lc.write().unwrap().peer_info = Some(pi.clone());
         if pi.current_display as usize >= pi.displays.len() {
@@ -1807,7 +1807,7 @@ impl<T: InvokeUiSession> Interface for Session<T> {
         if self.is_file_transfer() {
             if pi.username.is_empty() && pi.windows_sessions.sessions.is_empty() {
                 self.on_error("No active console user logged on, please connect and logon first.");
-                return;
+                return false;
             }
         } else if !self.is_port_forward() && !self.is_terminal() {
             if pi.displays.is_empty() {
@@ -1819,7 +1819,7 @@ impl<T: InvokeUiSession> Interface for Session<T> {
                     "No displays"
                 };
                 self.msgbox("error", "Error", msg, "");
-                return;
+                return false;
             }
             if !self.is_view_camera() {
                 self.try_change_init_resolution(pi.current_display);
@@ -1881,6 +1881,7 @@ impl<T: InvokeUiSession> Interface for Session<T> {
                 self.set_multiple_windows_session(pi.windows_sessions.sessions.clone());
             }
         }
+        true
     }
 
     async fn handle_hash(&self, pass: &str, hash: Hash, peer: &mut Stream) {

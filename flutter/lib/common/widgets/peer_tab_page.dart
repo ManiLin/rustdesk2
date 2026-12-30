@@ -23,6 +23,7 @@ import 'package:provider/provider.dart';
 import 'package:pull_down_button/pull_down_button.dart';
 
 import '../../common.dart';
+import '../../common/motrix_activity.dart';
 import '../../models/platform_model.dart';
 
 class PeerTabPage extends StatefulWidget {
@@ -41,9 +42,6 @@ class PeerTabPage extends StatefulWidget {
 /// Select a peer tab from outside [PeerTabPage] (the home navigation menu).
 Future<void> selectPeerTab(int tabIndex) async {
   final model = gFFI.peerTabModel;
-  if (tabIndex != model.currentTab) {
-    model.setCurrentTabCachedPeers([]);
-  }
   model.setCurrentTab(tabIndex);
   if (tabIndex == PeerTabIndex.ab.index) {
     gFFI.abModel.pullAb(force: null, quiet: false);
@@ -71,6 +69,7 @@ class _PeerTabPageState extends State<PeerTabPage>
     )),
     _TabEntry(FavoritePeersView(
       menuPadding: _menuPadding(),
+      onSelectTab: selectPeerTab,
     )),
     _TabEntry(DiscoveredPeersView(
       menuPadding: _menuPadding(),
@@ -112,9 +111,6 @@ class _PeerTabPageState extends State<PeerTabPage>
 
   Future<void> handleTabSelection(int tabIndex) async {
     if (tabIndex < entries.length) {
-      if (tabIndex != gFFI.peerTabModel.currentTab) {
-        gFFI.peerTabModel.setCurrentTabCachedPeers([]);
-      }
       gFFI.peerTabModel.setCurrentTab(tabIndex);
       entries[tabIndex].load?.call(hint: false);
     }
@@ -131,8 +127,10 @@ class _PeerTabPageState extends State<PeerTabPage>
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SizedBox(
-            height: 64,
+          Container(
+            constraints: const BoxConstraints(minHeight: 64),
+            padding: const EdgeInsets.symmetric(vertical: 10),
+            alignment: Alignment.centerLeft,
             child: selectionWrap(_buildMotrixHeader(context, model)),
           ),
           _createPeersView(),
@@ -189,53 +187,70 @@ class _PeerTabPageState extends State<PeerTabPage>
         MyTheme.tabbar(context),
       ],
     );
-    return Row(
+    final title = Row(
+      mainAxisSize: MainAxisSize.min,
       children: [
-        Expanded(
-          child: Row(
-            children: [
-              Flexible(
-                child: Text(
-                  model.tabTooltip(model.currentTab),
-                  maxLines: 2,
-                  softWrap: true,
-                  style:
-                      const TextStyle(fontSize: 26, height: 1.1, fontWeight: FontWeight.w700),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Container(
-                height: 24,
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: isDark ? const Color(0xFF0E1010) : Colors.black12,
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Text('${model.currentTabCachedPeers.length}',
-                    style: const TextStyle(
-                        fontSize: 12, fontWeight: FontWeight.w600)),
-              ),
-            ],
+        Flexible(
+          child: Text(
+            model.tabTooltip(model.currentTab),
+            maxLines: 2,
+            softWrap: true,
+            style:
+                const TextStyle(fontSize: 26, height: 1.1, fontWeight: FontWeight.w700),
           ),
         ),
-        if (trailing != null) ...[trailing, const SizedBox(width: 12)],
-        Theme(
-          data: flatTheme,
-          child: Container(
-            height: 38,
-            padding: const EdgeInsets.symmetric(horizontal: 3),
-            decoration: BoxDecoration(
-              color: isDark ? const Color(0xFF0E1010) : Colors.black12,
-              borderRadius: BorderRadius.circular(999),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: _landscapeRightActions(context),
-            ),
+        const SizedBox(width: 10),
+        Container(
+          height: 24,
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: isDark ? const Color(0xFF0E1010) : Colors.black12,
+            borderRadius: BorderRadius.circular(999),
           ),
+          child: Text('${model.currentTabCachedPeers.length}',
+              style: const TextStyle(
+                  fontSize: 12, fontWeight: FontWeight.w600)),
         ),
       ],
+    );
+    final tools = Theme(
+      data: flatTheme,
+      child: Container(
+        height: 38,
+        padding: const EdgeInsets.symmetric(horizontal: 3),
+        decoration: BoxDecoration(
+          color: isDark ? const Color(0xFF0E1010) : Colors.black12,
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: SingleChildScrollView(
+          primary: false,
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: _landscapeRightActions(context),
+          ),
+        ),
+      ),
+    );
+    // Let the toolbar move as a unit before squeezing the title or ID input.
+    return SizedBox(
+      width: double.infinity,
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 12,
+        runSpacing: 10,
+        children: [
+          title,
+          Wrap(
+            spacing: 12,
+            runSpacing: 10,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [if (trailing != null) trailing, tools],
+          ),
+        ],
+      ),
     );
   }
 
@@ -825,7 +840,9 @@ class _PeerSearchBarState extends State<PeerSearchBar> {
                     border: InputBorder.none,
                     // Center the visible glyphs within the compact toolbar field.
                     contentPadding: const EdgeInsets.only(top: 6),
-                    hintText: translate('Search ID'),
+                    hintText: isMotrixShell
+                        ? motrixText('Search devices', 'Поиск устройств')
+                        : translate('Search ID'),
                     hintStyle: TextStyle(fontSize: 14, color: theme.hintColor),
                   ),
                 ).workaroundFreezeLinuxMint(),

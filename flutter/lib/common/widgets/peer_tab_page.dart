@@ -9,6 +9,7 @@ import 'package:flutter_hbb/common/widgets/peers_view.dart';
 import 'package:flutter_hbb/common/widgets/peer_card.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/widgets/popup_menu.dart';
+import 'package:flutter_hbb/desktop/widgets/motrix_page_header.dart';
 import 'package:flutter_hbb/desktop/widgets/material_mod_popup_menu.dart'
     as mod_menu;
 import 'package:flutter_hbb/desktop/widgets/tabbar_widget.dart';
@@ -48,7 +49,8 @@ Future<void> selectPeerTab(int tabIndex) async {
   } else if (tabIndex == PeerTabIndex.group.index) {
     gFFI.groupModel.pull(force: false);
   }
-  await bind.setLocalFlutterOption(k: kOptionPeerTabIndex, v: tabIndex.toString());
+  await bind.setLocalFlutterOption(
+      k: kOptionPeerTabIndex, v: tabIndex.toString());
 }
 
 class _TabEntry {
@@ -127,12 +129,7 @@ class _PeerTabPageState extends State<PeerTabPage>
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
-            constraints: const BoxConstraints(minHeight: 64),
-            padding: const EdgeInsets.symmetric(vertical: 10),
-            alignment: Alignment.centerLeft,
-            child: selectionWrap(_buildMotrixHeader(context, model)),
-          ),
+          selectionWrap(_buildMotrixHeader(context, model)),
           _createPeersView(),
         ],
       );
@@ -173,54 +170,24 @@ class _PeerTabPageState extends State<PeerTabPage>
     );
   }
 
-  /// Motrix page header: bold title + counter, quick connect, and the tools
-  /// grouped in one dark pill (flat buttons inside, no per-button frames).
+  /// Searching and clearing the filter must never move the first device row.
   Widget _buildMotrixHeader(BuildContext context, PeerTabModel model) {
     final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    final trailing = widget.headerTrailing;
     final flatTheme = theme.copyWith(
       hoverColor: Colors.transparent,
       extensions: <ThemeExtension<dynamic>>[
-        MyTheme.color(context)
-            .copyWith(border: Colors.transparent, highlight: Colors.transparent),
+        MyTheme.color(context).copyWith(
+            border: Colors.transparent, highlight: Colors.transparent),
         MyTheme.tabbar(context),
-      ],
-    );
-    final title = Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Flexible(
-          child: Text(
-            model.tabTooltip(model.currentTab),
-            maxLines: 2,
-            softWrap: true,
-            style:
-                const TextStyle(fontSize: 26, height: 1.1, fontWeight: FontWeight.w700),
-          ),
-        ),
-        const SizedBox(width: 10),
-        Container(
-          height: 24,
-          padding: const EdgeInsets.symmetric(horizontal: 10),
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: isDark ? const Color(0xFF0E1010) : Colors.black12,
-            borderRadius: BorderRadius.circular(999),
-          ),
-          child: Text('${model.currentTabCachedPeers.length}',
-              style: const TextStyle(
-                  fontSize: 12, fontWeight: FontWeight.w600)),
-        ),
       ],
     );
     final tools = Theme(
       data: flatTheme,
       child: Container(
-        height: 38,
-        padding: const EdgeInsets.symmetric(horizontal: 3),
+        height: 40,
+        padding: const EdgeInsets.symmetric(horizontal: 4),
         decoration: BoxDecoration(
-          color: isDark ? const Color(0xFF0E1010) : Colors.black12,
+          color: homeFillColor(context),
           borderRadius: BorderRadius.circular(999),
         ),
         child: SingleChildScrollView(
@@ -228,29 +195,40 @@ class _PeerTabPageState extends State<PeerTabPage>
           scrollDirection: Axis.horizontal,
           child: Row(
             mainAxisSize: MainAxisSize.min,
-            children: _landscapeRightActions(context),
+            children: _landscapeRightActions(context, separateSearch: true),
           ),
         ),
       ),
     );
-    // Let the toolbar move as a unit before squeezing the title or ID input.
-    return SizedBox(
-      width: double.infinity,
-      child: Wrap(
-        alignment: WrapAlignment.spaceBetween,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: 12,
-        runSpacing: 10,
-        children: [
-          title,
-          Wrap(
-            spacing: 12,
-            runSpacing: 10,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [if (trailing != null) trailing, tools],
-          ),
-        ],
-      ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        MotrixPageHeader(
+          title: model.tabTooltip(model.currentTab),
+          count: model.currentTabCachedPeers.length,
+          quickConnect: widget.headerTrailing,
+        ),
+        const SizedBox(height: 12),
+        LayoutBuilder(builder: (context, constraints) {
+          final width = constraints.maxWidth;
+          return Row(children: [
+            Expanded(
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 420),
+                  child: const PeerSearchBar(alwaysVisible: true),
+                ),
+              ),
+            ),
+            const SizedBox(width: 12),
+            ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: width * 0.6),
+              child: tools,
+            ),
+          ]);
+        }),
+      ],
     );
   }
 
@@ -669,16 +647,20 @@ class _PeerTabPageState extends State<PeerTabPage>
         });
   }
 
-  List<Widget> _landscapeRightActions(BuildContext context) {
+  List<Widget> _landscapeRightActions(BuildContext context,
+      {bool separateSearch = false}) {
     final model = Provider.of<PeerTabModel>(context);
     return [
-      const PeerSearchBar().marginOnly(right: 6),
+      if (!separateSearch) const PeerSearchBar().marginOnly(right: 6),
       _createRefresh(
           index: PeerTabIndex.ab, loading: gFFI.abModel.currentAbLoading),
       _createRefresh(
           index: PeerTabIndex.group, loading: gFFI.groupModel.groupLoading),
-      Offstage(
-        offstage: model.currentTabCachedPeers.isEmpty,
+      Visibility(
+        visible: model.currentTabCachedPeers.isNotEmpty,
+        maintainState: separateSearch,
+        maintainAnimation: separateSearch,
+        maintainSize: separateSearch,
         child: _createMultiSelection(),
       ),
       _createPeerViewTypeSwitch(context),
@@ -777,7 +759,9 @@ class _PeerTabPageState extends State<PeerTabPage>
 }
 
 class PeerSearchBar extends StatefulWidget {
-  const PeerSearchBar({Key? key}) : super(key: key);
+  final bool alwaysVisible;
+
+  const PeerSearchBar({super.key, this.alwaysVisible = false});
 
   @override
   State<StatefulWidget> createState() => _PeerSearchBarState();
@@ -796,12 +780,16 @@ class _PeerSearchBarState extends State<PeerSearchBar> {
   void _close() {
     peerSearchTextController.clear();
     peerSearchText.value = '';
-    setState(() => _expanded = false);
+    if (widget.alwaysVisible) {
+      _focusNode.requestFocus();
+    } else {
+      setState(() => _expanded = false);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    if (!_expanded) {
+    if (!widget.alwaysVisible && !_expanded) {
       return _hoverAction(
         context: context,
         toolTip: translate('Search'),
@@ -812,49 +800,58 @@ class _PeerSearchBarState extends State<PeerSearchBar> {
     }
 
     final theme = Theme.of(context);
+    final hintColor = widget.alwaysVisible
+        ? theme.colorScheme.onSurface.withOpacity(0.65)
+        : theme.hintColor;
     return Obx(() => Container(
-          height: 34, // 18 px icon, 7 px padding and 1 px border per side.
-          width: stateGlobal.isPortrait.isTrue ? 120 : 220,
-          margin: const EdgeInsets.symmetric(horizontal: 3),
+          height: widget.alwaysVisible ? 40 : 34,
+          width: widget.alwaysVisible
+              ? null
+              : (stateGlobal.isPortrait.isTrue ? 120 : 220),
+          margin: widget.alwaysVisible
+              ? null
+              : const EdgeInsets.symmetric(horizontal: 3),
           decoration: homeIconButtonDecoration(context),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
               Padding(
                 padding: const EdgeInsets.all(7),
-                child: Icon(Icons.search_rounded,
-                    size: 18, color: theme.hintColor),
+                child: Icon(Icons.search_rounded, size: 18, color: hintColor),
               ),
               Expanded(
-                child: TextField(
-                  autofocus: true,
-                  controller: peerSearchTextController,
-                  focusNode: _focusNode,
-                  onChanged: (text) => peerSearchText.value = text,
-                  textAlignVertical: TextAlignVertical.center,
-                  style: const TextStyle(fontSize: 14),
-                  decoration: InputDecoration(
-                    constraints: const BoxConstraints.expand(),
-                    isDense: true,
-                    filled: false,
-                    border: InputBorder.none,
-                    // Center the visible glyphs within the compact toolbar field.
-                    contentPadding: const EdgeInsets.only(top: 6),
-                    hintText: isMotrixShell
-                        ? motrixText('Search devices', 'Поиск устройств')
-                        : translate('Search ID'),
-                    hintStyle: TextStyle(fontSize: 14, color: theme.hintColor),
-                  ),
-                ).workaroundFreezeLinuxMint(),
+                child: LayoutBuilder(builder: (context, constraints) {
+                  final short = constraints.maxWidth <
+                      MediaQuery.textScalerOf(context).scale(132);
+                  final hint = !widget.alwaysVisible
+                      ? translate('Search ID')
+                      : short
+                          ? translate('Search')
+                          : motrixText('Search devices', 'Поиск устройств');
+                  return TextField(
+                    autofocus: !widget.alwaysVisible,
+                    controller: peerSearchTextController,
+                    focusNode: _focusNode,
+                    onChanged: (text) => peerSearchText.value = text,
+                    textAlignVertical: TextAlignVertical.center,
+                    style: const TextStyle(fontSize: 14),
+                    decoration: InputDecoration.collapsed(
+                      hintText: hint,
+                      hintStyle: TextStyle(fontSize: 14, color: hintColor),
+                    ),
+                  ).workaroundFreezeLinuxMint();
+                }),
               ),
-              IconButton(
-                tooltip: translate('Close'),
-                onPressed: _close,
-                padding: const EdgeInsets.all(7),
-                constraints: const BoxConstraints.tightFor(width: 32, height: 32),
-                iconSize: 18,
-                icon: const Icon(Icons.close),
-              ),
+              if (!widget.alwaysVisible || peerSearchText.value.isNotEmpty)
+                IconButton(
+                  tooltip: translate(widget.alwaysVisible ? 'Clear' : 'Close'),
+                  onPressed: _close,
+                  padding: const EdgeInsets.all(7),
+                  constraints:
+                      const BoxConstraints.tightFor(width: 32, height: 32),
+                  iconSize: 18,
+                  icon: const Icon(Icons.close),
+                ),
             ],
           ),
         ));
@@ -871,11 +868,6 @@ class PeerViewDropdown extends StatefulWidget {
 class _PeerViewDropdownState extends State<PeerViewDropdown> {
   @override
   Widget build(BuildContext context) {
-    final List<PeerUiType> types = [
-      PeerUiType.grid,
-      PeerUiType.tile,
-      PeerUiType.list
-    ];
     final style = TextStyle(
         color: Theme.of(context).textTheme.titleLarge?.color,
         fontSize: MenuConfig.fontSize,
@@ -886,26 +878,31 @@ class _PeerViewDropdownState extends State<PeerViewDropdown> {
         enabled: false,
         child: Text(translate("Change view"), style: style)));
     for (var e in PeerUiType.values) {
+      final label = translate(switch (e) {
+        PeerUiType.grid => 'Big tiles',
+        PeerUiType.tile => 'Small tiles',
+        PeerUiType.list => 'List',
+      });
+      final icon = Icon(
+          switch (e) {
+            PeerUiType.grid => Icons.grid_view_rounded,
+            PeerUiType.tile => Icons.view_agenda_rounded,
+            PeerUiType.list => Icons.view_list_rounded,
+          },
+          size: 18);
       items.add(PopupMenuItem(
           height: 36,
           child: Obx(() => Center(
                 child: SizedBox(
                   height: 36,
                   child: getRadio<PeerUiType>(
-                      Tooltip(
-                          message: translate(types.indexOf(e) == 0
-                              ? 'Big tiles'
-                              : types.indexOf(e) == 1
-                                  ? 'Small tiles'
-                                  : 'List'),
-                          child: Icon(
-                            e == PeerUiType.grid
-                                ? Icons.grid_view_rounded
-                                : e == PeerUiType.list
-                                    ? Icons.view_list_rounded
-                                    : Icons.view_agenda_rounded,
-                            size: 18,
-                          )),
+                      isMotrixShell
+                          ? Row(mainAxisSize: MainAxisSize.min, children: [
+                              icon,
+                              const SizedBox(width: 10),
+                              Text(label, style: style),
+                            ])
+                          : Tooltip(message: label, child: icon),
                       e,
                       peerCardUiType.value,
                       dense: true,
@@ -954,27 +951,8 @@ class _PeerViewDropdownState extends State<PeerViewDropdown> {
   }
 }
 
-class PeerSortDropdown extends StatefulWidget {
+class PeerSortDropdown extends StatelessWidget {
   const PeerSortDropdown({super.key});
-
-  @override
-  State<PeerSortDropdown> createState() => _PeerSortDropdownState();
-}
-
-class _PeerSortDropdownState extends State<PeerSortDropdown> {
-  _PeerSortDropdownState() {
-    if (!PeerSortType.values.contains(peerSort.value)) {
-      _loadLocalOptions();
-    }
-  }
-
-  void _loadLocalOptions() {
-    peerSort.value = PeerSortType.remoteId;
-    bind.setLocalFlutterOption(
-      k: kOptionPeerSorting,
-      v: peerSort.value,
-    );
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -1078,7 +1056,7 @@ class RefreshWidgetState extends State<RefreshWidget> {
             }
           },
           child: Padding(
-            padding: const EdgeInsets.all(7.0),
+            padding: EdgeInsets.all(isMotrixShell ? 9.0 : 7.0),
             child: AnimatedRotation(
                 turns: turns,
                 duration: const Duration(milliseconds: 200),
@@ -1100,7 +1078,7 @@ Widget _hoverAction(
     required String toolTip,
     GestureTapDownCallback? onTapDown,
     RxBool? hoverableWhenfalse,
-    EdgeInsetsGeometry padding = const EdgeInsets.all(7.0)}) {
+    EdgeInsetsGeometry? padding}) {
   final hover = false.obs;
   return Tooltip(
     message: toolTip,
@@ -1117,7 +1095,7 @@ Widget _hoverAction(
               onTap: onTap,
               onTapDown: onTapDown,
               child: Container(
-                  padding: padding,
+                  padding: padding ?? EdgeInsets.all(isMotrixShell ? 9.0 : 7.0),
                   child: active
                       ? IconTheme.merge(
                           data: IconThemeData(

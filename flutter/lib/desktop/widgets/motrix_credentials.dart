@@ -84,11 +84,11 @@ class _MotrixCredentialsState extends State<MotrixCredentials>
   }
 
   Widget _action(IconData icon, String tooltip, VoidCallback onTap) {
-    final size = widget.compact ? 24.0 : 30.0;
+    final size = widget.compact ? 34.0 : 32.0;
     return IconButton(
       tooltip: tooltip,
       icon: Icon(icon),
-      iconSize: widget.compact ? 15 : 18,
+      iconSize: 18,
       constraints: BoxConstraints.tightFor(width: size, height: size),
       padding: EdgeInsets.zero,
       onPressed: onTap,
@@ -101,7 +101,7 @@ class _MotrixCredentialsState extends State<MotrixCredentials>
     final row = Row(mainAxisSize: MainAxisSize.min, children: [
       Text(label,
           style: TextStyle(
-              fontSize: compact ? 12 : 13,
+              fontSize: 13,
               color: Theme.of(context)
                   .textTheme
                   .titleLarge
@@ -110,18 +110,18 @@ class _MotrixCredentialsState extends State<MotrixCredentials>
       const SizedBox(width: 8),
       Text(value,
           style: TextStyle(
-              fontSize: compact ? 12 : (isId ? 26 : 17),
+              fontSize: compact ? 14 : (isId ? 26 : 17),
               fontWeight: FontWeight.w600,
               letterSpacing: 0.4)),
-      const SizedBox(width: 4),
+      const SizedBox(width: 8),
       ...actions,
     ]);
     final field = FittedBox(
         fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: row);
     if (!compact) return field;
     return Container(
-      constraints: const BoxConstraints(minHeight: 30),
-      padding: const EdgeInsets.only(left: 12, right: 4),
+      constraints: const BoxConstraints(minHeight: 40),
+      padding: const EdgeInsets.only(left: 16, right: 6),
       decoration: BoxDecoration(
         color: homeFillColor(context),
         borderRadius: BorderRadius.circular(999),
@@ -181,7 +181,7 @@ class _MotrixCredentialsState extends State<MotrixCredentials>
         ),
     ];
     return widget.compact
-        ? Wrap(spacing: 8, runSpacing: 6, children: fields)
+        ? Wrap(spacing: 12, runSpacing: 8, children: fields)
         : Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,

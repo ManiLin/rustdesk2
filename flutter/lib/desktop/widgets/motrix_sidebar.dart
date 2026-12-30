@@ -33,9 +33,8 @@ class MotrixSidebar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final compact = MediaQuery.sizeOf(context).width < _kCompactWindowWidth;
+    final narrow = MediaQuery.sizeOf(context).width < _kCompactWindowWidth;
     return Obx(() {
-      final isCollapsed = compact || collapsed.value;
       final selectedKey = () {
         final state = tabController.state.value;
         if (state.selected < 0 || state.selected >= state.tabs.length) {
@@ -43,6 +42,9 @@ class MotrixSidebar extends StatelessWidget {
         }
         return state.tabs[state.selected].key;
       }();
+      // Settings has its own navigation. Keep the user's choice for the home tab.
+      final compact = narrow || selectedKey == kTabLabelSettingPage;
+      final isCollapsed = compact || collapsed.value;
       return Container(
         width: isCollapsed ? _kCollapsedWidth : _kExpandedWidth,
         padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
@@ -70,7 +72,8 @@ class MotrixSidebar extends StatelessWidget {
                     ),
                     _peerSections(
                       isCollapsed,
-                      selectedKey == kTabLabelHomePage && !overviewSelected.value,
+                      selectedKey == kTabLabelHomePage &&
+                          !overviewSelected.value,
                     ),
                   ],
                 ),
@@ -127,8 +130,12 @@ class MotrixSidebar extends StatelessWidget {
     final fg = _foreground(context);
     final appName = bind.mainGetAppNameSync();
     final toggle = _HeaderButton(
-      icon: isCollapsed ? Icons.view_sidebar_outlined : Icons.vertical_split_outlined,
-      tooltip: translate(isCollapsed ? 'Show Toolbar' : 'Hide Toolbar'),
+      icon: isCollapsed
+          ? Icons.view_sidebar_outlined
+          : Icons.vertical_split_outlined,
+      tooltip: isCollapsed
+          ? motrixText('Expand sidebar', 'Развернуть боковое меню')
+          : motrixText('Collapse sidebar', 'Свернуть боковое меню'),
       onTap: () => collapsed.value = !collapsed.value,
     );
     final newConnection = _HeaderButton(
@@ -138,8 +145,8 @@ class MotrixSidebar extends StatelessWidget {
         _showHome();
         overviewSelected.value = false;
         // Let the connection page become visible before focusing the field.
-        WidgetsBinding.instance.addPostFrameCallback(
-            (_) => ConnectionPage.requestIdFocus?.call());
+        WidgetsBinding.instance
+            .addPostFrameCallback((_) => ConnectionPage.requestIdFocus?.call());
       },
     );
     // The header doubles as the window drag area (the title bar is gone).
@@ -266,7 +273,9 @@ class _MotrixNavItem extends StatelessWidget {
                       child: Text(
                         label,
                         style: TextStyle(
-                            fontSize: 15, fontWeight: FontWeight.w500, color: fg),
+                            fontSize: 14,
+                            fontWeight: FontWeight.w500,
+                            color: fg),
                       ),
                     ),
                   ],

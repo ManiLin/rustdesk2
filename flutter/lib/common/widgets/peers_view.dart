@@ -23,6 +23,21 @@ import 'peer_card.dart';
 typedef PeerFilter = bool Function(Peer peer);
 typedef PeerCardBuilder = Widget Function(Peer peer);
 
+/// Use the whole book, so filtering out the longest name cannot change the
+/// number of columns while the user is typing.
+@visibleForTesting
+int motrixPeerColumns({
+  required Iterable<Peer> book,
+  required bool largeTiles,
+  required double width,
+  required double gap,
+  required double scale,
+}) {
+  final wide = largeTiles || book.any((peer) => peer.getId().length > 16);
+  final minWidth = (wide ? 284.0 : 244.0) * scale;
+  return ((width + gap) ~/ (minWidth + gap)).clamp(1, 4);
+}
+
 class PeerSortType {
   static const String remoteId = 'Remote ID';
   static const String remoteHost = 'Remote Host';
@@ -56,11 +71,14 @@ class PeersModelName {
 /// for peer search text, global obs value
 final peerSearchText = "".obs;
 
-/// for peer sort, global obs value
-RxString? _peerSort;
-RxString get peerSort {
-  _peerSort ??= bind.getLocalFlutterOption(k: kOptionPeerSorting).obs;
-  return _peerSort!;
+// Resolve the default before listeners attach, even if the sort menu is hidden.
+final peerSort = _loadPeerSort().obs;
+
+String _loadPeerSort() {
+  final saved = bind.getLocalFlutterOption(k: kOptionPeerSorting);
+  if (PeerSortType.values.contains(saved)) return saved;
+  bind.setLocalFlutterOption(k: kOptionPeerSorting, v: PeerSortType.remoteId);
+  return PeerSortType.remoteId;
 }
 
 // list for listener
@@ -237,7 +255,8 @@ class _PeersViewState extends State<_PeersView>
   Widget _buildItems(List<Peer> peers) {
     final portrait = stateGlobal.isPortrait.isTrue;
     final type = peerCardUiType.value;
-    final scale = isMotrixShell
+    final motrix = isMotrixShell;
+    final scale = motrix
         ? math.max(1.0, MediaQuery.textScalerOf(context).scale(14) / 14)
         : 1.0;
     Widget item(BuildContext context, int index) {
@@ -254,7 +273,7 @@ class _PeersViewState extends State<_PeersView>
         controller: portrait ? null : _scrollController,
         itemCount: peers.length,
         itemBuilder: (context, index) => SizedBox(
-          height: portrait ? null : 45.0 * scale,
+          height: portrait ? null : (motrix ? 68.0 * scale : 45.0),
           child: item(context, index),
         ).marginOnly(
           right: portrait ? 0 : space,
@@ -265,7 +284,7 @@ class _PeersViewState extends State<_PeersView>
     }
 
     final grid = type == PeerUiType.grid;
-    if (!isMotrixShell) {
+    if (!motrix) {
       return DynamicGridView.builder(
         gridDelegate: SliverGridDelegateWithWrapping(
             mainAxisSpacing: space / 2, crossAxisSpacing: space),
@@ -275,11 +294,14 @@ class _PeersViewState extends State<_PeersView>
       );
     }
 
-    // Keep the original minimum width, then share the remaining space equally.
     return LayoutBuilder(builder: (context, constraints) {
-      const minWidth = 220.0;
-      final columns = math.max(
-          1, (constraints.maxWidth + space) ~/ (minWidth + space));
+      final columns = motrixPeerColumns(
+        book: widget.peers.peers,
+        largeTiles: grid,
+        width: constraints.maxWidth,
+        gap: space,
+        scale: scale,
+      );
       return GridView.builder(
         key: PageStorageKey((widget.peerTabIndex, type)),
         controller: _scrollController,
@@ -287,7 +309,7 @@ class _PeersViewState extends State<_PeersView>
           crossAxisCount: columns,
           crossAxisSpacing: space,
           mainAxisSpacing: space,
-          mainAxisExtent: grid ? 76.0 + 76.0 * scale : 44.0 * scale,
+          mainAxisExtent: (grid ? 136.0 : 68.0) * scale,
         ),
         itemCount: peers.length,
         itemBuilder: item,
@@ -385,15 +407,6 @@ class _PeersViewState extends State<_PeersView>
       String searchText, String sortedBy, List<Peer> peers) async {
     if (widget.peerFilter != null) {
       peers = peers.where((peer) => widget.peerFilter!(peer)).toList();
-    }
-
-    // fallback to id sorting
-    if (!PeerSortType.values.contains(sortedBy)) {
-      sortedBy = PeerSortType.remoteId;
-      bind.setLocalFlutterOption(
-        k: kOptionPeerSorting,
-        v: sortedBy,
-      );
     }
 
     if (widget.peers.loadEvent != LoadEvent.recent) {

@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common.dart';
@@ -8,7 +7,9 @@ import 'package:flutter_hbb/common/formatter/id_formatter.dart';
 import 'package:flutter_hbb/common/motrix_activity.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_setting_page.dart';
+import 'package:flutter_hbb/desktop/widgets/motrix_activity_calendar.dart';
 import 'package:flutter_hbb/desktop/widgets/motrix_credentials.dart';
+import 'package:flutter_hbb/desktop/widgets/motrix_page_header.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_hbb/models/server_model.dart';
 import 'package:flutter_hbb/models/state_model.dart';
@@ -22,8 +23,14 @@ class MotrixOverviewPage extends StatefulWidget {
   final Widget? banner;
 
   final bool showCredentials;
+  final Widget quickConnect;
 
-  const MotrixOverviewPage({super.key, this.banner, required this.showCredentials});
+  const MotrixOverviewPage({
+    super.key,
+    this.banner,
+    required this.showCredentials,
+    required this.quickConnect,
+  });
 
   @override
   State<MotrixOverviewPage> createState() => _MotrixOverviewPageState();
@@ -64,7 +71,8 @@ class _MotrixOverviewPageState extends State<MotrixOverviewPage> {
     });
   }
 
-  Color get _text => Theme.of(context).textTheme.titleLarge?.color ?? Colors.white;
+  Color get _text =>
+      Theme.of(context).textTheme.titleLarge?.color ?? Colors.white;
 
   TextStyle get _label => TextStyle(
       fontSize: 11,
@@ -72,260 +80,256 @@ class _MotrixOverviewPageState extends State<MotrixOverviewPage> {
       letterSpacing: 0.7,
       color: _text.withOpacity(0.78));
 
-  Widget _card({required Widget child, double? height, EdgeInsets? padding}) =>
-      Container(
-        height: height,
-        padding: padding ?? const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: Theme.of(context).cardColor,
-          borderRadius: BorderRadius.circular(16),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: child,
-      );
+  Widget _card({required Widget child, VoidCallback? onTap}) {
+    final body = Padding(padding: const EdgeInsets.all(16), child: child);
+    return Material(
+      color: Theme.of(context).cardColor,
+      borderRadius: BorderRadius.circular(16),
+      clipBehavior: Clip.antiAlias,
+      child: onTap == null
+          ? body
+          : InkWell(
+              onTap: onTap,
+              hoverColor:
+                  Theme.of(context).colorScheme.primary.withOpacity(0.08),
+              child: body,
+            ),
+    );
+  }
 
-  Widget _cardTitle(String text, {Widget? trailing}) => Row(children: [
-        Expanded(
-            child: Text(text.toUpperCase(),
-                maxLines: 1, overflow: TextOverflow.ellipsis, style: _label)),
-        if (trailing != null) trailing,
-      ]);
+  Widget _cardTitle(String title) => Text(title.toUpperCase(), style: _label);
 
   Widget _cards(List<Widget> cards, {required double minWidth}) {
     const gap = 16.0;
+    final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
     return LayoutBuilder(builder: (context, constraints) {
-      final width = constraints.maxWidth;
-      final fit = ((width + gap) / (minWidth + gap)).floor();
+      final fit =
+          ((constraints.maxWidth + gap) / (minWidth * scale + gap)).floor();
       final columns = fit >= cards.length ? cards.length : (fit >= 2 ? 2 : 1);
-      final cardWidth = (width - gap * (columns - 1)) / columns;
-      return Wrap(
-        spacing: gap,
-        runSpacing: gap,
-        children: [
-          for (final card in cards) SizedBox(width: cardWidth, child: card),
+      // Let larger fonts and longer localized captions set the row height.
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        for (int i = 0; i < cards.length; i += columns) ...[
+          if (i > 0) const SizedBox(height: gap),
+          if (columns == 1)
+            cards[i]
+          else
+            IntrinsicHeight(
+              child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (int k = 0; k < columns; k++) ...[
+                      if (k > 0) const SizedBox(width: gap),
+                      Expanded(child: cards[i + k]),
+                    ],
+                  ]),
+            ),
         ],
-      );
+      ]);
     });
   }
 
   @override
   Widget build(BuildContext context) {
     final banner = widget.banner;
+    final now = DateTime.now();
+    final days = ConnectionActivity.history.days(now);
     return ChangeNotifierProvider.value(
       value: gFFI.serverModel,
-      child: Consumer<ServerModel>(builder: (context, model, _) {
-        final now = DateTime.now();
-        final days = ConnectionActivity.history.days(now);
-        return SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(16, 4, 12, 16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(24, 12, 24, 16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            MotrixPageHeader(
+              title: motrixText('Overview', 'Обзор'),
+              quickConnect: widget.quickConnect,
+            ),
+            const SizedBox(height: 20),
+            if (banner != null) banner,
+            _cards([
+              _buildService(),
+              Consumer<ServerModel>(
+                builder: (context, model, _) => _buildAccessMode(model),
+              ),
+              Obx(() => _buildSessions(
+                    motrixText('Incoming', 'Входящие'),
+                    stateGlobal.videoConnCount.value,
+                    Icons.south_west_rounded,
+                    motrixText('To this desktop', 'К этому рабочему столу'),
+                  )),
+              _buildSessions(
+                motrixText('Outgoing', 'Исходящие'),
+                ConnectionActivity.outgoing.value,
+                Icons.north_east_rounded,
+                motrixText('To other devices', 'К другим устройствам'),
+              ),
+            ], minWidth: 216),
+            const SizedBox(height: 16),
+            _cards([
+              if (widget.showCredentials)
+                Consumer<ServerModel>(
+                  builder: (context, model, _) => _buildDesktop(model),
+                ),
+              _buildConnections(now, days),
+            ], minWidth: 400),
+            const SizedBox(height: 16),
+            _card(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _cardTitle(motrixText(
+                      'Outgoing activity', 'Активность исходящих подключений')),
+                  const SizedBox(height: 14),
+                  MotrixActivityCalendar(
+                    now: now,
+                    days: days,
+                    russian: motrixText('en', 'ru') == 'ru',
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  TextStyle get _caption =>
+      TextStyle(fontSize: 13, color: _text.withOpacity(0.78));
+
+  Widget _summary({
+    required String title,
+    required IconData icon,
+    required String value,
+    required String detail,
+    String? unit,
+    Color? iconColor,
+    VoidCallback? onTap,
+  }) {
+    final accent = Theme.of(context).colorScheme.primary;
+    return _card(
+      onTap: onTap,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Row(children: [
+            Expanded(child: _cardTitle(title)),
+            Icon(icon, size: 18, color: iconColor ?? accent),
+          ]),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              Text(motrixText('Overview', 'Обзор'),
-                  style: const TextStyle(
-                      fontSize: 26, fontWeight: FontWeight.w700)),
-              const SizedBox(height: 20),
-              if (banner != null) banner,
-              _cards([
-                _buildService(),
-                _buildAccessMode(model),
-                Obx(() => Tooltip(
-                      message: motrixText('Incoming desktop sessions',
-                          'Входящие подключения к рабочему столу'),
-                      child: _buildSessions(motrixText('Incoming', 'Входящие'),
-                          stateGlobal.videoConnCount.value, const Color(0xFF8B7CF6)),
-                    )),
-                _buildSessions(motrixText('Outgoing', 'Исходящие'),
-                    ConnectionActivity.outgoing.value, const Color(0xFF38BDF8)),
-              ], minWidth: 216),
-              const SizedBox(height: 16),
-              _cards([
-                if (widget.showCredentials) _buildDesktop(model),
-                _buildConnections(now, days),
-              ], minWidth: 440),
-              const SizedBox(height: 16),
-              _buildActivity(now, days),
+              Text(value,
+                  style: TextStyle(
+                      fontSize: unit == null ? 20 : 24,
+                      height: 1.25,
+                      fontWeight: FontWeight.w700)),
+              if (unit != null) Text(unit, style: _caption),
             ],
           ),
-        );
-      }),
+          const SizedBox(height: 6),
+          Text(detail,
+              style: onTap == null
+                  ? _caption
+                  : _caption.copyWith(
+                      color: accent, fontWeight: FontWeight.w600)),
+        ],
+      ),
     );
   }
 
   Widget _buildService() {
     final stopped = Get.find<RxBool>(tag: 'stop-service');
-    return _card(
-      height: 170,
-      child: Obx(() {
-        final status = stateGlobal.svcStatus.value;
-        final String text;
-        final Color color;
-        if (stopped.value) {
-          text = motrixText('Stopped', 'Остановлена');
-          color = kColorWarn;
-        } else if (status == SvcStatus.ready) {
-          text = motrixText('Ready', 'Готова');
-          color = const Color(0xFF00BC7D);
-        } else if (status == SvcStatus.connecting) {
-          text = motrixText('Connecting', 'Подключение…');
-          color = kColorWarn;
-        } else {
-          text = motrixText('No connection', 'Нет связи');
-          color = const Color(0xFFF43F5E);
-        }
-        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          _cardTitle(motrixText('Service', 'Служба'),
-              trailing: Icon(Icons.dns_outlined,
-                  size: 16, color: _text.withOpacity(0.78))),
-          const SizedBox(height: 12),
-          Text(text,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style:
-                  const TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
-          const Spacer(),
-          Row(children: [
-            Expanded(
-              child: Text(
-                '${bind.mainGetAppNameSync()} $_version',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 13, color: _text.withOpacity(0.78)),
-              ),
-            ),
-            _PulseDot(color: color),
-          ]),
-        ]);
-      }),
-    );
+    return Obx(() {
+      final status = stateGlobal.svcStatus.value;
+      final String text;
+      final IconData icon;
+      final Color color;
+      if (stopped.value) {
+        text = motrixText('Stopped', 'Остановлена');
+        icon = Icons.pause_circle_outline_rounded;
+        color = kColorWarn;
+      } else if (status == SvcStatus.ready) {
+        text = motrixText('Ready', 'Готова');
+        icon = Icons.check_circle_outline_rounded;
+        color = const Color(0xFF00A979);
+      } else if (status == SvcStatus.connecting) {
+        text = motrixText('Connecting', 'Подключение…');
+        icon = Icons.sync_rounded;
+        color = kColorWarn;
+      } else {
+        text = motrixText('No connection', 'Нет связи');
+        icon = Icons.cloud_off_rounded;
+        color = const Color(0xFFF43F5E);
+      }
+      return _summary(
+        title: motrixText('Service', 'Служба'),
+        icon: icon,
+        iconColor: color,
+        value: text,
+        detail: '${bind.mainGetAppNameSync()} $_version',
+      );
+    });
   }
 
-  /// Read-only summary of the access settings; a click opens Security.
+  /// Display the actual mode. All edits still go through Security settings.
   Widget _buildAccessMode(ServerModel model) {
     final accessMode = bind.mainGetOptionSync(key: kOptionAccessMode);
-    final int current;
-    final String name;
-    if (model.approveMode == 'click') {
-      current = 2;
-      name = motrixText('Accept by click', 'С подтверждением');
-    } else if (accessMode == 'view') {
-      current = 1;
-      name = motrixText('View only', 'Только просмотр');
-    } else {
-      current = 0;
-      name = accessMode == 'full'
-          ? motrixText('Full access', 'Полный доступ')
-          : motrixText('Custom access', 'Особые права');
-    }
-    const icons = [
-      Icons.lock_open_rounded,
-      Icons.visibility_outlined,
-      Icons.front_hand_outlined
-    ];
-    void openSecurity() =>
-        DesktopSettingPage.switch2page(SettingsTabKey.safety);
-    return _card(
-      height: 170,
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        _cardTitle(motrixText('Access mode', 'Режим доступа'),
-            trailing: InkWell(
-              borderRadius: BorderRadius.circular(8),
-              onTap: openSecurity,
-              child: Icon(Icons.tune_rounded,
-                  size: 16, color: _text.withOpacity(0.78)),
-            )),
-        const SizedBox(height: 14),
-        Row(
-          children: List.generate(3, (i) {
-            final selected = i == current;
-            return Padding(
-              padding: const EdgeInsets.only(right: 10),
-              child: InkWell(
-                borderRadius: BorderRadius.circular(12),
-                onTap: openSecurity,
-                child: Container(
-                  width: 40,
-                  height: 40,
-                  decoration: BoxDecoration(
-                    color: selected
-                        ? homeFillColor(context)
-                        : Colors.transparent,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                        color: selected
-                            ? _text.withOpacity(0.25)
-                            : Colors.transparent),
-                  ),
-                  child: Icon(icons[i],
-                      size: 22,
-                      color: selected ? _text : _text.withOpacity(0.55)),
-                ),
-              ),
-            );
-          }),
-        ),
-        const Spacer(),
-        Text(name,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-      ]),
+    final canEdit = DesktopSettingPage.tabKeys.contains(SettingsTabKey.safety);
+    final name = accessMode == 'view'
+        ? motrixText('View only', 'Только просмотр')
+        : accessMode == 'full'
+            ? motrixText('Full access', 'Полный доступ')
+            : motrixText('Custom access', 'Особые права');
+    return _summary(
+      title: motrixText('Access mode', 'Режим доступа'),
+      icon: canEdit ? Icons.tune_rounded : Icons.lock_outline_rounded,
+      value: name,
+      detail: canEdit
+          ? motrixText('Security settings', 'Настройки безопасности')
+          : _approvalText(model),
+      onTap: canEdit
+          ? () => DesktopSettingPage.switch2page(SettingsTabKey.safety)
+          : null,
     );
   }
 
-  String _sessionsLabel(int count) {
+  String _countLabel(int count, {required bool sessions}) {
     final last = count % 10;
     final teens = count % 100 >= 11 && count % 100 <= 14;
-    final ru = !teens && last == 1
-        ? 'сеанс'
-        : !teens && last >= 2 && last <= 4
-            ? 'сеанса'
-            : 'сеансов';
-    return motrixText(count == 1 ? 'session' : 'sessions', ru);
+    final one = !teens && last == 1;
+    final few = !teens && last >= 2 && last <= 4;
+    if (sessions) {
+      return motrixText(count == 1 ? 'session' : 'sessions',
+          one ? 'сеанс' : (few ? 'сеанса' : 'сеансов'));
+    }
+    return motrixText(
+        count == 1 ? 'outgoing connection' : 'outgoing connections',
+        one
+            ? 'исходящее подключение'
+            : few
+                ? 'исходящих подключения'
+                : 'исходящих подключений');
   }
 
-  Widget _buildSessions(String title, int count, Color line) {
-    return _card(
-      height: 170,
-      padding: EdgeInsets.zero,
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            _cardTitle(title),
-            const SizedBox(height: 12),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.baseline,
-              textBaseline: TextBaseline.alphabetic,
-              children: [
-                Text('$count',
-                    style: const TextStyle(
-                        fontSize: 30, fontWeight: FontWeight.w700)),
-                const SizedBox(width: 6),
-                Text(_sessionsLabel(count),
-                    style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: _text.withOpacity(0.78))),
-              ],
-            ),
-          ]),
-        ),
-        const Spacer(),
-        Container(
-          height: 22,
-          decoration: BoxDecoration(
-            border: Border(top: BorderSide(color: line.withOpacity(0.7), width: 2)),
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [line.withOpacity(0.0), line.withOpacity(0.15)],
-            ),
-          ),
-        ),
-      ]),
+  Widget _buildSessions(String title, int count, IconData icon, String detail) {
+    return _summary(
+      title: title,
+      icon: icon,
+      value: '$count',
+      unit: _countLabel(count, sessions: true),
+      detail: detail,
     );
   }
+
+  String _approvalText(ServerModel model) => model.approveMode == 'click'
+      ? motrixText('Manual approval', 'Вручную')
+      : model.approveMode == 'password'
+          ? motrixText('Password only', 'Только по паролю')
+          : motrixText('Password or manual approval', 'По паролю или вручную');
 
   Widget _accessDetail(String label, String value) {
     return Padding(
@@ -333,9 +337,11 @@ class _MotrixOverviewPageState extends State<MotrixOverviewPage> {
       child: Wrap(
         spacing: 8,
         children: [
-          Text(label, style: TextStyle(fontSize: 13, color: _text.withOpacity(0.75))),
+          Text(label,
+              style: TextStyle(fontSize: 13, color: _text.withOpacity(0.75))),
           Text(value,
-              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+              style:
+                  const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
         ],
       ),
     );
@@ -348,27 +354,20 @@ class _MotrixOverviewPageState extends State<MotrixOverviewPage> {
         : method == kUseBothPasswords
             ? motrixText('One-time or permanent', 'Одноразовый или постоянный')
             : motrixText('One-time', 'Одноразовый');
-    final approveText = model.approveMode == 'click'
-        ? motrixText('Manual approval', 'Вручную')
-        : model.approveMode == 'password'
-            ? motrixText('Password only', 'Только по паролю')
-            : motrixText('Password or manual approval', 'По паролю или вручную');
     return _card(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 154),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            _cardTitle(translate('Your Desktop')),
-            MotrixCredentials(model: model),
-            Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              if (model.approveMode != 'click')
-                _accessDetail(motrixText('Password type', 'Тип пароля'), methodText),
-              _accessDetail(motrixText('Approval', 'Подтверждение'), approveText),
-            ]),
-          ],
-        ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _cardTitle(translate('Your Desktop')),
+          const SizedBox(height: 10),
+          MotrixCredentials(model: model),
+          const SizedBox(height: 6),
+          if (model.approveMode != 'click')
+            _accessDetail(
+                motrixText('Password type', 'Тип пароля'), methodText),
+          _accessDetail(
+              motrixText('Approval', 'Подтверждение'), _approvalText(model)),
+        ],
       ),
     );
   }
@@ -380,243 +379,90 @@ class _MotrixOverviewPageState extends State<MotrixOverviewPage> {
     final last = ConnectionActivity.history.last(now, todayOnly: _today);
     String lastText = _today
         ? motrixText('No connections today', 'Сегодня подключений не было')
-        : motrixText('No connections in the past year', 'За год подключений не было');
+        : motrixText(
+            'No connections in the past year', 'За год подключений не было');
     if (last != null) {
       final id = last.id;
       final alias = getPeerAliasForTab(id);
       final ts = last.time;
       final time =
           '${ts.hour.toString().padLeft(2, '0')}:${ts.minute.toString().padLeft(2, '0')}';
-      final sameDay = ConnectionHistory.dayKey(ts) == ConnectionHistory.dayKey(now);
+      final sameDay =
+          ConnectionHistory.dayKey(ts) == ConnectionHistory.dayKey(now);
       final when = sameDay
           ? time
           : '${ts.day.toString().padLeft(2, '0')}.${ts.month.toString().padLeft(2, '0')}, $time';
       lastText =
           '${motrixText('Last', 'Последнее')}: ${alias.isEmpty ? formatID(id) : alias}, $when';
     }
-    Widget segment(String text, bool selected, VoidCallback onTap) =>
-        GestureDetector(
-          onTap: onTap,
-          child: Container(
-            height: 24,
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: selected
-                  ? (Theme.of(context).brightness == Brightness.dark
-                      ? const Color(0xFF0A0A0A)
-                      : Colors.white)
-                  : Colors.transparent,
-              borderRadius: BorderRadius.circular(999),
+    Widget segment(String text, bool today) {
+      final selected = _today == today;
+      return Semantics(
+        selected: selected,
+        button: true,
+        child: Material(
+          color: selected ? Theme.of(context).cardColor : Colors.transparent,
+          shape: const StadiumBorder(),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            hoverColor: _text.withOpacity(0.06),
+            onTap: () => setState(() => _today = today),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              child: Text(text,
+                  style: const TextStyle(
+                      fontSize: 13, fontWeight: FontWeight.w600)),
             ),
-            child: Text(text,
-                style:
-                    const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
           ),
-        );
-    return _card(
-      height: 186,
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        _cardTitle(motrixText('Connections', 'Подключения'),
-            trailing: Container(
-              padding: const EdgeInsets.all(2),
-              decoration: BoxDecoration(
-                color: homeFillColor(context),
-                borderRadius: BorderRadius.circular(999),
-              ),
-              child: Row(mainAxisSize: MainAxisSize.min, children: [
-                segment(motrixText('Today', 'Сегодня'), _today,
-                    () => setState(() => _today = true)),
-                segment(motrixText('Past year', 'За год'), !_today,
-                    () => setState(() => _today = false)),
-              ]),
-            )),
-        const SizedBox(height: 6),
-        Text('$count',
-            style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w700)),
-        const Spacer(),
-        Text(lastText,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 13, color: _text.withOpacity(0.78))),
-      ]),
-    );
-  }
-
-  Widget _buildActivity(DateTime now, Map<String, int> days) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final scale = isDark
-        ? const [
-            Color(0xFF262626),
-            Color(0xFF173A40),
-            Color(0xFF1F5F6B),
-            Color(0xFF2A8DA0),
-            Color(0xFF38BDF8)
-          ]
-        : const [
-            Color(0xFFE2E6E6),
-            Color(0xFFB9E3EA),
-            Color(0xFF7CC8D6),
-            Color(0xFF3AA6BC),
-            Color(0xFF16829C)
-          ];
-    final maxCount = days.values.fold<int>(0, (a, b) => a > b ? a : b);
-    int level(int n) {
-      if (n <= 0 || maxCount <= 0) return 0;
-      return (1 + (n - 1) * 4 ~/ math.max(maxCount, 1)).clamp(1, 4);
+        ),
+      );
     }
 
-    const cell = 10.0;
-    const gap = 3.0;
-    const months = [
-      'янв.', 'февр.', 'март', 'апр.', 'май', 'июнь',
-      'июль', 'авг.', 'сент.', 'окт.', 'нояб.', 'дек.'
-    ];
-    const monthsEn = [
-      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
-    ];
-    final isRu = motrixText('en', 'ru') == 'ru';
-    final dayLabels = isRu
-        ? const ['Пн', '', 'Ср', '', 'Пт', '', '']
-        : const ['Mon', '', 'Wed', '', 'Fri', '', ''];
-    final captionStyle = TextStyle(fontSize: 11, color: _text.withOpacity(0.78));
-
     return _card(
-      child: LayoutBuilder(builder: (context, constraints) {
-        const labelWidth = 30.0;
-        final weeks = ((constraints.maxWidth - labelWidth) / (cell + gap))
-            .floor()
-            .clamp(1, 53);
-        final today = DateTime.utc(now.year, now.month, now.day);
-        final oldest = today.subtract(const Duration(days: 364));
-        // Monday of the current week, then go back `weeks - 1` weeks.
-        final firstMonday = today
-            .subtract(Duration(days: today.weekday - 1))
-            .subtract(Duration(days: 7 * (weeks - 1)));
-        final monthLabels = <Widget>[];
-        int? lastMonth;
-        final columns = List.generate(weeks, (w) {
-          final weekStart = firstMonday.add(Duration(days: 7 * w));
-          if (weekStart.month != lastMonth) {
-            if (lastMonth != null || weekStart.day <= 7) {
-              monthLabels.add(Positioned(
-                left: labelWidth + w * (cell + gap),
-                child: Text(
-                    (isRu ? months : monthsEn)[weekStart.month - 1],
-                    style: captionStyle),
-              ));
-            }
-            lastMonth = weekStart.month;
-          }
-          return Padding(
-            padding: const EdgeInsets.only(right: gap),
-            child: Column(
-              children: List.generate(7, (d) {
-                final day = weekStart.add(Duration(days: d));
-                final outsidePeriod = day.isAfter(today) || day.isBefore(oldest);
-                final n = days[ConnectionHistory.dayKey(day)] ?? 0;
-                return Container(
-                  width: cell,
-                  height: cell,
-                  margin: const EdgeInsets.only(bottom: gap),
-                  decoration: BoxDecoration(
-                    color: outsidePeriod ? Colors.transparent : scale[level(n)],
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                );
-              }),
-            ),
-          );
-        });
-        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          _cardTitle(motrixText('Activity', 'Активность')),
-          const SizedBox(height: 12),
-          SizedBox(height: 16, child: Stack(children: monthLabels)),
-          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            SizedBox(
-              width: labelWidth,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: dayLabels
-                    .map((l) => SizedBox(
-                        height: cell + gap,
-                        child: Text(l,
-                            style: captionStyle.copyWith(
-                                fontSize: 10, height: 1.0))))
-                    .toList(),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            runSpacing: 8,
+            spacing: 12,
+            children: [
+              _cardTitle(
+                  motrixText('Successful connections', 'Успешные подключения')),
+              Container(
+                padding: const EdgeInsets.all(3),
+                decoration: BoxDecoration(
+                  color: homeFillColor(context),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Wrap(children: [
+                  segment(motrixText('Today', 'Сегодня'), true),
+                  segment(motrixText('Past year', 'За год'), false),
+                ]),
               ),
-            ),
-            ...columns,
-          ]),
-          const SizedBox(height: 4),
-          Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-            Text(motrixText('Less', 'Меньше'), style: captionStyle),
-            const SizedBox(width: 6),
-            ...scale.map((c) => Container(
-                  width: cell,
-                  height: cell,
-                  margin: const EdgeInsets.only(right: 4),
-                  decoration: BoxDecoration(
-                      color: c, borderRadius: BorderRadius.circular(2)),
-                )),
-            const SizedBox(width: 2),
-            Text(motrixText('More', 'Больше'), style: captionStyle),
-          ]),
-        ]);
-      }),
-    );
-  }
-}
-
-/// Status dot with a slowly pulsing halo ("alive" indicator).
-class _PulseDot extends StatefulWidget {
-  final Color color;
-
-  const _PulseDot({required this.color});
-
-  @override
-  State<_PulseDot> createState() => _PulseDotState();
-}
-
-class _PulseDotState extends State<_PulseDot>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller = AnimationController(
-      vsync: this, duration: const Duration(milliseconds: 1400))
-    ..repeat();
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: 20,
-      height: 20,
-      child: AnimatedBuilder(
-        animation: _controller,
-        builder: (context, _) {
-          final t = Curves.easeOut.transform(_controller.value);
-          return Stack(alignment: Alignment.center, children: [
-            Container(
-              width: 8 + 12 * t,
-              height: 8 + 12 * t,
-              decoration: BoxDecoration(
-                color: widget.color.withOpacity(0.45 * (1 - t)),
-                shape: BoxShape.circle,
-              ),
-            ),
-            Container(
-              width: 8,
-              height: 8,
-              decoration:
-                  BoxDecoration(color: widget.color, shape: BoxShape.circle),
-            ),
-          ]);
-        },
+            ],
+          ),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 10,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text('$count',
+                  style: const TextStyle(
+                      fontSize: 30, fontWeight: FontWeight.w700)),
+              Text(_countLabel(count, sessions: false), style: _caption),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Tooltip(
+            message: lastText,
+            excludeFromSemantics: true,
+            child: Text(lastText,
+                maxLines: 2, overflow: TextOverflow.ellipsis, style: _caption),
+          ),
+        ],
       ),
     );
   }

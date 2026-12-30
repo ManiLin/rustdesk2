@@ -14,7 +14,6 @@ import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/pages/connection_page.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_setting_page.dart';
 import 'package:flutter_hbb/desktop/pages/desktop_tab_page.dart';
-import 'package:flutter_hbb/desktop/pages/motrix_overview_page.dart';
 import 'package:flutter_hbb/desktop/widgets/motrix_credentials.dart';
 import 'package:flutter_hbb/desktop/widgets/motrix_sidebar.dart';
 import 'package:flutter_hbb/desktop/widgets/update_progress.dart';
@@ -96,31 +95,16 @@ class _DesktopHomePageState extends State<DesktopHomePage>
               ),
             ),
           );
-      // Both pages stay alive, so the connect field and peer list keep
-      // their state when switching to the overview and back.
       return Container(
         color: Theme.of(context).scaffoldBackgroundColor,
-        child: Obx(() {
-          final overview = MotrixSidebar.overviewSelected.value;
-          // Mount the credentials only on the active page. A revealed password
-          // must not survive navigation even though both pages stay alive.
-          final showCredentials = isInHomePage() && !bind.isOutgoingOnly();
-          return IndexedStack(
-            index: overview ? 0 : 1,
-            children: [
-              MotrixOverviewPage(
-                banner: helpBanner(),
-                showCredentials: showCredentials && overview,
-              ),
-              ConnectionPage(
-                homeLayout: true,
-                sideCard:
-                    showCredentials && !overview ? _buildDesktopPills() : null,
-                banner: helpBanner(),
-              ),
-            ],
-          );
-        }),
+        child: Obx(() => ConnectionPage(
+              homeLayout: true,
+              showOverview: MotrixSidebar.overviewSelected.value,
+              sideCard: isInHomePage() && !bind.isOutgoingOnly()
+                  ? _buildDesktopPills()
+                  : null,
+              banner: helpBanner(),
+            )),
       );
     }
     return Row(

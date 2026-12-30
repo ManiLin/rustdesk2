@@ -38,6 +38,27 @@ int motrixPeerColumns({
   return ((width + gap) ~/ (minWidth + gap)).clamp(1, 4);
 }
 
+/// Fit an extra column when a small reduction in tile width is sufficient.
+/// A short last row or an active search never stretches the remaining tiles.
+({int columns, double width, double height, double gap}) motrixAddressBookGrid({
+  required double width,
+  required double scale,
+}) {
+  const gap = 10.0;
+  // Squeeze up to four tiles into a typical window. On wider displays only
+  // add another column once a full-size tile fits.
+  final fullColumns = (width + gap) ~/ (220 * scale + gap);
+  final compactColumns = (width + gap) ~/ (195 * scale + gap);
+  final columns = math.max(fullColumns, compactColumns.clamp(1, 4));
+  final available = (width - (columns - 1) * gap) / columns;
+  return (
+    columns: columns,
+    width: math.min(220.0 * scale, available),
+    height: 42.0 * scale,
+    gap: gap,
+  );
+}
+
 class PeerSortType {
   static const String remoteId = 'Remote ID';
   static const String remoteHost = 'Remote Host';
@@ -80,9 +101,6 @@ String _loadPeerSort() {
   bind.setLocalFlutterOption(k: kOptionPeerSorting, v: PeerSortType.remoteId);
   return PeerSortType.remoteId;
 }
-
-// list for listener
-RxList<RxString> get obslist => [peerSearchText, peerSort].obs;
 
 final peerSearchTextController =
     TextEditingController(text: peerSearchText.value);
@@ -128,6 +146,9 @@ class _PeersViewState extends State<_PeersView>
   bool _isActive = true;
 
   final _scrollController = ScrollController();
+
+  bool get _motrixBook =>
+      widget.peerTabIndex == PeerTabIndex.ab && isMotrixShell;
 
   _PeersViewState() {
     _startCheckOnlines();
@@ -207,35 +228,40 @@ class _PeersViewState extends State<_PeersView>
     // Simple demo can reproduce this issue.
     return ChangeNotifierProvider<Peers>.value(
       value: widget.peers,
-      child: Consumer<Peers>(builder: (context, peers, child) {
-        if (peers.peers.isEmpty) {
-          gFFI.peerTabModel.setCurrentTabCachedPeers([]);
-          if (widget.emptyState != null) return widget.emptyState!;
-          return Center(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(
-                  Icons.sentiment_very_dissatisfied_rounded,
-                  color: Theme.of(context).tabBarTheme.labelColor,
-                  size: 40,
-                ).paddingOnly(bottom: 10),
-                Text(
-                  translate(
-                    _emptyMessages[widget.peers.loadEvent] ?? 'Empty',
-                  ),
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: Theme.of(context).tabBarTheme.labelColor,
-                  ),
-                ),
-              ],
-            ),
-          );
-        } else {
-          return _buildPeersView(peers);
-        }
-      }),
+      child: Consumer<Peers>(
+          builder: (context, peers, child) => Obx(() {
+                final book = _motrixBook ? gFFI.abModel.current : null;
+                final source = book?.peers ?? peers.peers;
+                final query = book?.searchQuery.value ?? peerSearchText.value;
+                if (source.isEmpty) {
+                  gFFI.peerTabModel.setCurrentTabCachedPeers([]);
+                  if (widget.emptyState != null) return widget.emptyState!;
+                  final empty = Center(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          Icons.sentiment_very_dissatisfied_rounded,
+                          color: Theme.of(context).tabBarTheme.labelColor,
+                          size: 40,
+                        ).paddingOnly(bottom: 10),
+                        Text(
+                          translate(
+                            _emptyMessages[widget.peers.loadEvent] ?? 'Empty',
+                          ),
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: Theme.of(context).tabBarTheme.labelColor,
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                  if (book == null) return empty;
+                  return _bookResults(book, empty, const [], 0);
+                }
+                return _buildPeersView(peers.event, source, query, book);
+              })),
     );
   }
 
@@ -254,7 +280,7 @@ class _PeersViewState extends State<_PeersView>
 
   Widget _buildItems(List<Peer> peers) {
     final portrait = stateGlobal.isPortrait.isTrue;
-    final type = peerCardUiType.value;
+    final type = peerCardTypeFor(widget.peerTabIndex);
     final motrix = isMotrixShell;
     final scale = motrix
         ? math.max(1.0, MediaQuery.textScalerOf(context).scale(14) / 14)
@@ -295,21 +321,33 @@ class _PeersViewState extends State<_PeersView>
     }
 
     return LayoutBuilder(builder: (context, constraints) {
-      final columns = motrixPeerColumns(
-        book: widget.peers.peers,
-        largeTiles: grid,
-        width: constraints.maxWidth,
-        gap: space,
-        scale: scale,
-      );
+      final width = constraints.maxWidth;
+      final compact = _motrixBook && type == PeerUiType.tile
+          ? motrixAddressBookGrid(width: width, scale: scale)
+          : null;
+      final gap = compact?.gap ?? space;
+      final columns = compact?.columns ??
+          motrixPeerColumns(
+            book: widget.peers.peers,
+            largeTiles: grid,
+            width: width,
+            gap: gap,
+            scale: scale,
+          );
+      final trailing = compact == null
+          ? 0.0
+          : math.max(
+              0.0, width - columns * compact.width - (columns - 1) * gap);
       return GridView.builder(
         key: PageStorageKey((widget.peerTabIndex, type)),
         controller: _scrollController,
+        padding:
+            compact == null ? null : EdgeInsetsDirectional.only(end: trailing),
         gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
           crossAxisCount: columns,
-          crossAxisSpacing: space,
-          mainAxisSpacing: space,
-          mainAxisExtent: (grid ? 136.0 : 68.0) * scale,
+          crossAxisSpacing: gap,
+          mainAxisSpacing: gap,
+          mainAxisExtent: compact?.height ?? (grid ? 136.0 : 68.0) * scale,
         ),
         itemCount: peers.length,
         itemBuilder: item,
@@ -317,42 +355,101 @@ class _PeersViewState extends State<_PeersView>
     });
   }
 
-  Widget _buildPeersView(Peers peers) {
-    final updateEvent = peers.event;
-    final body = ObxValue<RxList>((filters) {
-      return FutureBuilder<List<Peer>>(
-        builder: (context, snapshot) {
-          if (snapshot.hasData) {
-            var peers = snapshot.data!;
-            if (peers.length > 1000) peers = peers.sublist(0, 1000);
-            gFFI.peerTabModel.setCurrentTabCachedPeers(peers);
-            if (updateEvent == UpdateEvent.load) {
-              _curPeers.clear();
-              _curPeers.addAll(peers.map((e) => e.id));
-              _queryOnlines(true);
-            }
-            if (peers.isEmpty && isMotrixShell) {
-              return Center(
-                child: Text(
-                  motrixText('No matches. Check your search or filters.',
-                      'Ничего не найдено. Проверьте запрос или фильтры.'),
-                  textAlign: TextAlign.center,
-                  style: Theme.of(context).textTheme.bodyMedium,
-                ),
-              );
-            }
-            return Obx(() => _buildItems(peers));
-          } else {
-            return const Center(
-              child: CircularProgressIndicator(),
-            );
-          }
-        },
-        future: matchPeers(filters[0].value, filters[1].value, peers.peers),
-      );
-    }, obslist);
+  Widget _buildPeersView(
+      UpdateEvent updateEvent, List<Peer> source, String query, BaseAb? book) {
+    return FutureBuilder<List<Peer>>(
+      // Never show cached results from the previous book while switching.
+      key: book == null ? null : ObjectKey(book),
+      future: matchPeers(query, peerSort.value, source),
+      builder: (context, snapshot) {
+        final matches = snapshot.data;
+        if (matches == null) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        final peers =
+            matches.length > 1000 ? matches.sublist(0, 1000) : matches;
+        gFFI.peerTabModel.setCurrentTabCachedPeers(peers);
+        if (updateEvent == UpdateEvent.load) {
+          _curPeers.clear();
+          _curPeers.addAll(peers.map((e) => e.id));
+          _queryOnlines(true);
+        }
+        final content = peers.isEmpty && isMotrixShell
+            ? _noMatches(book)
+            : Obx(() => _buildItems(peers));
+        if (book == null) return content;
+        return _bookResults(book, content, peers, matches.length);
+      },
+    );
+  }
 
-    return body;
+  Widget _noMatches(BaseAb? book) {
+    return Center(
+      child: SingleChildScrollView(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Text(
+            motrixText('No matches. Check your search or filters.',
+                'Ничего не найдено. Проверьте запрос или фильтры.'),
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.bodyMedium,
+          ),
+          if (book != null)
+            TextButton(
+              onPressed: () {
+                book.searchQuery.value = '';
+                book.selectedTags.clear();
+              },
+              child: Text(motrixText('Reset filters', 'Сбросить фильтры')),
+            ),
+        ]),
+      ),
+    );
+  }
+
+  Widget _bookResults(
+      BaseAb book, Widget content, List<Peer> shown, int matches) {
+    final online = shown.where((peer) => peer.online).length;
+    final count = shown.length;
+    final total = book.peers.length;
+    final filtered = book.searchQuery.value.trim().isNotEmpty ||
+        book.selectedTags.isNotEmpty;
+    final String summary;
+    if (matches > count) {
+      summary = motrixText(
+          'Showing $count of $matches', 'Показано $count из $matches');
+    } else if (filtered) {
+      summary =
+          motrixText('Found $count of $total', 'Найдено $count из $total');
+    } else {
+      summary = motrixText('Total devices $total', 'Всего устройств $total');
+    }
+    final theme = Theme.of(context);
+    final style = theme.textTheme.bodySmall?.copyWith(
+      color: theme.colorScheme.onSurface.withOpacity(0.72),
+      fontSize: 11.5,
+    );
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Expanded(child: content),
+      Padding(
+        padding: const EdgeInsets.only(top: 12),
+        child: Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 10,
+          runSpacing: 4,
+          children: [
+            Row(mainAxisSize: MainAxisSize.min, children: [
+              getOnline(5, true, size: 12),
+              Text(
+                  motrixText(
+                      'Online $online of $count', 'В сети $online из $count'),
+                  style: style),
+            ]),
+            Text(summary, style: style),
+          ],
+        ),
+      ),
+    ]);
   }
 
   var _queryInterval = const Duration(seconds: 20);
@@ -433,7 +530,8 @@ class _PeersViewState extends State<_PeersView>
       return peers;
     }
     final query = PeerQuery(searchText,
-        includeNote: peerTabShowNote(widget.peerTabIndex));
+        includeNote: peerTabShowNote(widget.peerTabIndex),
+        inAddressBook: _motrixBook);
     return peers.where(query.matches).toList();
   }
 }

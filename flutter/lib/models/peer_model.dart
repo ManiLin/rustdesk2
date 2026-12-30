@@ -9,11 +9,20 @@ import 'package:collection/collection.dart';
 class PeerQuery {
   final String _text;
   final String _id;
+  final List<String>? _terms;
   final bool includeNote;
 
-  PeerQuery(String input, {this.includeNote = false})
+  PeerQuery(String input,
+      {this.includeNote = false, bool inAddressBook = false})
       : _text = input.trim().toLowerCase(),
+        _terms = inAddressBook ? _bookTerms(input) : null,
         _id = _normalizeId(input);
+
+  static List<String> _bookTerms(String input) {
+    final normalized = _normalizeId(input);
+    // A formatted ID is a single search, even across spaces.
+    return normalized.split(RegExp(r'\s+'));
+  }
 
   static String _normalizeId(String input) {
     final text = input.trim().toLowerCase();
@@ -21,13 +30,20 @@ class PeerQuery {
     return RegExp(r'^\d+$').hasMatch(compact) ? compact : text;
   }
 
-  bool matches(Peer peer) =>
-      _text.isEmpty ||
-      peer.id.toLowerCase().contains(_id) ||
-      peer.username.toLowerCase().contains(_text) ||
-      peer.hostname.toLowerCase().contains(_text) ||
-      peer.alias.toLowerCase().contains(_text) ||
-      (includeNote && peer.note.toLowerCase().contains(_text));
+  bool matches(Peer peer) {
+    if (_text.isEmpty || peer.id.toLowerCase().contains(_id)) return true;
+    bool matchesField(String term) =>
+        peer.username.toLowerCase().contains(term) ||
+        peer.hostname.toLowerCase().contains(term) ||
+        peer.alias.toLowerCase().contains(term) ||
+        (includeNote && peer.note.toLowerCase().contains(term));
+    final terms = _terms;
+    if (terms == null) return matchesField(_text);
+    return terms.every((term) =>
+        matchesField(term) ||
+        peer.id.toLowerCase().contains(term) ||
+        peer.tags.any((tag) => tag.toString().toLowerCase().contains(term)));
+  }
 }
 
 class Peer {

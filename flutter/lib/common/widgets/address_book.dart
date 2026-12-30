@@ -11,25 +11,37 @@ import 'package:flutter_hbb/common/hbbs/hbbs.dart';
 import 'package:flutter_hbb/common/widgets/peer_card.dart';
 import 'package:flutter_hbb/common/widgets/peers_view.dart';
 import 'package:flutter_hbb/consts.dart';
+import 'package:flutter_hbb/desktop/widgets/motrix_address_book.dart';
 import 'package:flutter_hbb/desktop/widgets/popup_menu.dart';
 import 'package:flutter_hbb/models/ab_model.dart';
+import 'package:flutter_hbb/models/peer_tab_model.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_hbb/models/state_model.dart';
 import 'package:url_launcher/url_launcher_string.dart';
 import '../../desktop/widgets/material_mod_popup_menu.dart' as mod_menu;
 import 'package:get/get.dart';
 import 'package:http/http.dart' as http;
+import 'package:provider/provider.dart';
 import 'package:flex_color_picker/flex_color_picker.dart';
 
 import '../../common.dart';
+import '../motrix_activity.dart';
 import 'dialog.dart';
 import 'login.dart';
 
 final hideAbTagsPanel = false.obs;
 
+Future<void> toggleAbTagsPanel() async {
+  final hide = !hideAbTagsPanel.value;
+  await bind.mainSetLocalOption(
+      key: kOptionHideAbTagsPanel, value: hide ? 'Y' : defaultOptionNo);
+  hideAbTagsPanel.value = hide;
+}
+
 class AddressBook extends StatefulWidget {
   final EdgeInsets? menuPadding;
-  const AddressBook({Key? key, this.menuPadding}) : super(key: key);
+  final WidgetBuilder? tools;
+  const AddressBook({Key? key, this.menuPadding, this.tools}) : super(key: key);
 
   @override
   State<StatefulWidget> createState() {
@@ -39,6 +51,13 @@ class AddressBook extends StatefulWidget {
 
 class _AddressBookState extends State<AddressBook> {
   var menuPos = RelativeRect.fill;
+  final _bookFilter = TextEditingController();
+
+  @override
+  void dispose() {
+    _bookFilter.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) => Obx(() {
@@ -115,127 +134,172 @@ class _AddressBookState extends State<AddressBook> {
     );
   }
 
-  /// Motrix layout: address books as a segmented control and tags as a chip
-  /// row above the peer grid (no left panel).
   Widget _buildAddressBookMotrix() {
+    final model = gFFI.abModel;
+    final book = model.current;
+    final selecting = Provider.of<PeerTabModel>(context).multiSelectionMode;
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(children: [
-          Flexible(child: _buildAbSegmented()),
-          const SizedBox(width: 8),
-          _buildAbPermission(),
-        ]),
+        if (!selecting)
+          Container(
+            decoration: BoxDecoration(
+                border: Border(
+                    bottom: BorderSide(
+              color: Theme.of(context).dividerColor,
+            ))),
+            child: LayoutBuilder(builder: (context, constraints) {
+              final tools = Row(mainAxisSize: MainAxisSize.min, children: [
+                if (widget.tools != null)
+                  Flexible(child: widget.tools!(context)),
+                Builder(
+                    builder: (context) => IconButton(
+                          icon: const Icon(Icons.more_vert, size: 18),
+                          tooltip: translate('More'),
+                          constraints: const BoxConstraints.tightFor(
+                              width: 32, height: 36),
+                          padding: EdgeInsets.zero,
+                          onPressed: () {
+                            final button =
+                                context.findRenderObject() as RenderBox;
+                            final overlay = Overlay.of(context)
+                                .context
+                                .findRenderObject() as RenderBox;
+                            _showMenu(RelativeRect.fromRect(
+                              button.localToGlobal(Offset.zero,
+                                      ancestor: overlay) &
+                                  button.size,
+                              Offset.zero & overlay.size,
+                            ));
+                          },
+                        )),
+              ]);
+              final books = Row(children: [
+                Expanded(child: Obx(_buildBookTabs)),
+                _buildAbPermission(),
+              ]);
+              if (constraints.maxWidth < 480 && !model.legacyMode.value) {
+                return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      books,
+                      Align(alignment: Alignment.centerRight, child: tools),
+                    ]);
+              }
+              return Row(children: [
+                Expanded(child: books),
+                const SizedBox(width: 6),
+                ConstrainedBox(
+                  constraints:
+                      BoxConstraints(maxWidth: constraints.maxWidth * .66),
+                  child: tools,
+                ),
+              ]);
+            }),
+          ),
         if (!hideAbTagsPanel.value)
           Padding(
-            padding: const EdgeInsets.only(top: 10),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxHeight: 74),
-                    child: SingleChildScrollView(child: _buildTagChips()),
-                  ),
-                ),
-                Listener(
-                    onPointerDown: (e) {
-                      final x = e.position.dx;
-                      final y = e.position.dy;
-                      menuPos = RelativeRect.fromLTRB(x, y, x, y);
-                    },
-                    onPointerUp: (_) => _showMenu(menuPos),
-                    child: build_more(context, invert: true))
-                    .marginOnly(left: 6, top: 3),
-              ],
-            ),
+            padding: const EdgeInsets.only(top: 12),
+            child: _buildTagChips(book),
           ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 14),
         _buildPeersViews(),
       ],
     );
   }
 
-  Widget _buildAbSegmented() {
-    if (gFFI.abModel.legacyMode.value) return const SizedBox.shrink();
-    final names = gFFI.abModel.addressBookNames();
-    final current = gFFI.abModel.currentName.value;
+  Widget _buildBookTabs() {
+    final model = gFFI.abModel;
+    if (model.legacyMode.value) return const SizedBox.shrink();
+    final names = _sortedBooks();
+    final current = model.currentName.value;
     if (!names.contains(current)) return const SizedBox.shrink();
-    final personal = gFFI.abModel.personalAddressBookName();
-    final hasPersonal = names.remove(personal);
-    names.sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
-    if (hasPersonal) names.insert(0, personal);
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final isOptFixed = isOptionFixed(kOptionCurrentAbName);
-    final textColor = Theme.of(context).textTheme.titleLarge?.color;
-    return Container(
-      height: 36,
-      padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(
-        color: homeFillColor(context),
-        borderRadius: BorderRadius.circular(999),
-      ),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
-          children: names.map((name) {
-            final selected = name == current;
-            return GestureDetector(
-              onTap: isOptFixed || selected
-                  ? null
-                  : () {
-                      gFFI.abModel.setCurrentName(name);
-                      bind.setLocalFlutterOption(
-                          k: kOptionCurrentAbName, v: name);
-                    },
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 160),
-                height: 28,
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: selected
-                      ? (isDark ? const Color(0xFF0A0A0A) : Colors.white)
-                      : Colors.transparent,
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Text(
-                  gFFI.abModel.translatedName(name),
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                    color: selected ? textColor : textColor?.withOpacity(0.7),
-                  ),
-                ),
-              ),
-            );
-          }).toList(),
-        ),
-      ),
+    return MotrixBookTabs(
+      current: current,
+      books: names.map((name) {
+        final book = model.addressbooks[name]!;
+        final loading = book.abLoading.value;
+        final count = book.peers.length;
+        return (
+          name: name,
+          label: model.translatedName(name),
+          count: count > 0 || (!loading && book.initialized) ? count : null,
+          personal: book.isPersonal(),
+        );
+      }).toList(),
+      onSelect: isOptionFixed(kOptionCurrentAbName) ? null : _selectBook,
+      compact: (_) => _buildAbDropdown(compact: true),
     );
   }
 
-  Widget _buildTagChips() {
-    return Obx(() {
-      final tags = gFFI.abModel.currentAbTags.toList();
-      if (gFFI.abModel.sortTags.value) tags.sort();
-      final editPermission = gFFI.abModel.current.canWrite();
-      return Wrap(
-        children: [kUntagged, ...tags]
-            .map((e) => AddressBookTag(
-                name: e,
-                tags: gFFI.abModel.selectedTags,
-                onTap: () {
-                  if (gFFI.abModel.selectedTags.contains(e)) {
-                    gFFI.abModel.selectedTags.remove(e);
-                  } else {
-                    gFFI.abModel.selectedTags.add(e);
-                  }
-                },
-                showActionMenu: editPermission))
-            .toList(),
-      );
-    });
+  List<String> _sortedBooks() {
+    final model = gFFI.abModel;
+    final names = model.addressBookNames();
+    final personal = model.personalAddressBookName();
+    final hasPersonal = names.remove(personal);
+    names.sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    if (hasPersonal) names.insert(0, personal);
+    return names;
+  }
+
+  void _selectBook(String name) {
+    if (name == gFFI.abModel.currentName.value) return;
+    gFFI.abModel.setCurrentName(name);
+    bind.setLocalFlutterOption(k: kOptionCurrentAbName, v: name);
+  }
+
+  Widget _buildTagChips(BaseAb book) {
+    final model = gFFI.abModel;
+    final tags = book.tags.toList();
+    if (model.sortTags.value) tags.sort();
+    final selected = book.selectedTags;
+    final colors = {
+      for (final tag in tags) tag: model.getCurrentAbTagColor(tag)
+    };
+    return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      if (MediaQuery.sizeOf(context).width > 650)
+        Padding(
+          padding: const EdgeInsets.only(right: 12, top: 5),
+          child: Row(children: [
+            const Icon(Icons.sell_outlined, size: 14),
+            const SizedBox(width: 6),
+            Text(translate('Tags'), style: const TextStyle(fontSize: 12)),
+          ]),
+        ),
+      Expanded(
+          child: MotrixBookTags(
+        key: ObjectKey(book),
+        tags: [...tags, kUntagged],
+        selected: selected.toSet(),
+        allLabel: motrixText('All', 'Все'),
+        moreLabel: translate('More'),
+        collapseLabel: motrixText('Collapse', 'Свернуть'),
+        label: (name) => name == kUntagged ? translate(name) : name,
+        color: (name) => colors[name],
+        onSelect: (name) {
+          if (name == null) {
+            selected.clear();
+          } else if (selected.contains(name)) {
+            selected.remove(name);
+          } else {
+            selected.add(name);
+          }
+        },
+        onManage: book.canWrite()
+            ? (name, pos) {
+                final overlay =
+                    Overlay.of(context).context.findRenderObject() as RenderBox;
+                AddressBookTag.showTagMenu(
+                    context,
+                    name,
+                    RelativeRect.fromRect(
+                      overlay.globalToLocal(pos) & Size.zero,
+                      Offset.zero & overlay.size,
+                    ));
+              }
+            : null,
+      )),
+    ]);
   }
 
   Widget _buildAddressBookPortrait() {
@@ -312,22 +376,18 @@ class _AddressBookState extends State<AddressBook> {
     });
   }
 
-  Widget _buildAbDropdown() {
+  Widget _buildAbDropdown({bool compact = false}) {
     if (gFFI.abModel.legacyMode.value) {
       return Offstage();
     }
-    final names = gFFI.abModel.addressBookNames();
+    final names = _sortedBooks();
     if (!names.contains(gFFI.abModel.currentName.value)) {
       return Offstage();
     }
     // order: personal, divider, character order
     // https://pub.dev/packages/dropdown_button2#3-dropdownbutton2-with-items-of-different-heights-like-dividers
     final personalAddressBookName = gFFI.abModel.personalAddressBookName();
-    bool contains = names.remove(personalAddressBookName);
-    names.sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
-    if (contains) {
-      names.insert(0, personalAddressBookName);
-    }
+    final contains = names.contains(personalAddressBookName);
 
     Row buildItem(String e, {bool button = false}) {
       return Row(
@@ -358,23 +418,21 @@ class _AddressBookState extends State<AddressBook> {
       customHeights[1] = 4;
       menuItemStyleData = MenuItemStyleData(customHeights: customHeights);
     }
-    final TextEditingController textEditingController = TextEditingController();
-
     final isOptFixed = isOptionFixed(kOptionCurrentAbName);
     return DropdownButton2<String>(
       value: gFFI.abModel.currentName.value,
+      onMenuStateChange: (open) {
+        if (!open && mounted) _bookFilter.clear();
+      },
       onChanged: isOptFixed
           ? null
           : (value) {
-              if (value != null) {
-                gFFI.abModel.setCurrentName(value);
-                bind.setLocalFlutterOption(k: kOptionCurrentAbName, v: value);
-              }
+              if (value != null) _selectBook(value);
             },
       // Portal style: filled rounded selector, rounded menu in the palette.
       customButton: Obx(() => Container(
-            height: 40,
-            margin: const EdgeInsets.only(bottom: 8),
+            height: compact ? 34 : 40,
+            margin: EdgeInsets.only(bottom: compact ? 0 : 8),
             padding: const EdgeInsets.only(left: 12, right: 6),
             decoration: homeIconButtonDecoration(context),
             child: Row(children: [
@@ -412,7 +470,7 @@ class _AddressBookState extends State<AddressBook> {
       isExpanded: true,
       isDense: true,
       dropdownSearchData: DropdownSearchData(
-        searchController: textEditingController,
+        searchController: _bookFilter,
         searchInnerWidgetHeight: 50,
         searchInnerWidget: Container(
           height: 50,
@@ -425,7 +483,7 @@ class _AddressBookState extends State<AddressBook> {
           child: TextFormField(
             expands: true,
             maxLines: null,
-            controller: textEditingController,
+            controller: _bookFilter,
             decoration: InputDecoration(
               isDense: true,
               contentPadding: const EdgeInsets.symmetric(
@@ -444,10 +502,10 @@ class _AddressBookState extends State<AddressBook> {
           ).workaroundFreezeLinuxMint(),
         ),
         searchMatchFn: (item, searchValue) {
-          return item.value
-              .toString()
-              .toLowerCase()
-              .contains(searchValue.toLowerCase());
+          final name = item.value;
+          return name != null &&
+              gFFI.abModel.translatedName(name).toLowerCase().contains(
+                  searchValue.toLowerCase());
         },
       ),
     );
@@ -578,6 +636,17 @@ class _AddressBookState extends State<AddressBook> {
   void _showMenu(RelativeRect pos) {
     final canWrite = gFFI.abModel.current.canWrite();
     final items = [
+      if (isMotrixShell) ...[
+        getEntry(translate('Refresh'), () {
+          gFFI.abModel.pullAb(force: ForcePullAb.listAndCurrent, quiet: false);
+        }),
+        if (gFFI.peerTabModel.currentTabCachedPeers.isNotEmpty)
+          getEntry(translate('Select'),
+              () => gFFI.peerTabModel.setMultiSelectionMode(true)),
+        if (!isOptionFixed(kOptionHideAbTagsPanel))
+          getEntry(translate('Toggle Tags'), toggleAbTagsPanel),
+        MenuEntryDivider<String>(),
+      ],
       if (canWrite) getEntry(translate("Add ID"), addIdToCurrentAb),
       if (canWrite) getEntry(translate("Add Tag"), abAddTag),
       getEntry(translate("Unselect all tags"), gFFI.abModel.unsetSelectedTags),
@@ -972,7 +1041,10 @@ class AddressBookTag extends StatelessWidget {
     );
   }
 
-  void _showMenu(BuildContext context, RelativeRect pos) {
+  void _showMenu(BuildContext context, RelativeRect pos) =>
+      showTagMenu(context, name, pos);
+
+  static void showTagMenu(BuildContext context, String name, RelativeRect pos) {
     final items = [
       getEntry(translate("Rename"), () {
         renameDialog(

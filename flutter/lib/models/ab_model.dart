@@ -870,6 +870,8 @@ abstract class BaseAb {
   final RxList<String> tags = <String>[].obs;
   final RxMap<String, int> tagColors = Map<String, int>.fromEntries([]).obs;
   final selectedTags = List<String>.empty(growable: true).obs;
+  // Session-only, like selectedTags. Dropped with the book on logout.
+  final searchQuery = ''.obs;
 
   final pullError = "".obs;
   final pushError = "".obs;

@@ -7,7 +7,10 @@ import 'package:flutter_hbb/models/peer_model.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  test('book tiles fit without stretching or changing height', () {
+  test('short device names keep the compact layout', () {
+    final devices = [
+      Peer.fromJson({'id': '123', 'alias': 'Касса 01'})
+    ];
     for (final (width, columns) in [
       (320.0, 1),
       (400.0, 2),
@@ -16,16 +19,16 @@ void main() {
       (1024.0, 4),
       (1140.0, 5)
     ]) {
-      final grid = motrixAddressBookGrid(width: width, scale: 1);
+      final grid = motrixTileLayout(width: width, scale: 1, source: devices);
       expect(grid.columns, columns);
-      expect(grid.height, 42);
+      expect(grid.minHeight, 42);
       expect(grid.width, lessThanOrEqualTo(220));
       expect(grid.gap, 10);
       expect(grid.columns * grid.width + grid.gap * (grid.columns - 1),
           lessThanOrEqualTo(width));
     }
-    final scaled = motrixAddressBookGrid(width: 720, scale: 1.5);
-    expect(scaled.height, 63);
+    final scaled = motrixTileLayout(width: 720, scale: 1.5, source: devices);
+    expect(scaled.minHeight, 63);
     expect(scaled.columns, 2);
   });
 

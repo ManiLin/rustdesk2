@@ -27,11 +27,14 @@ enum PeerUiType { grid, tile, list }
 // An explicit view preference applies to every tab. Only the default differs.
 final peerCardUiType = Rxn<PeerUiType>();
 
+bool motrixTileTab(PeerTabIndex tab) =>
+    tab == PeerTabIndex.ab ||
+    tab == PeerTabIndex.lan ||
+    tab == PeerTabIndex.group;
+
 PeerUiType peerCardTypeFor(PeerTabIndex tab) =>
     peerCardUiType.value ??
-    (tab == PeerTabIndex.ab && isMotrixShell
-        ? PeerUiType.tile
-        : PeerUiType.grid);
+    (motrixTileTab(tab) && isMotrixShell ? PeerUiType.tile : PeerUiType.grid);
 
 bool? hideUsernameOnCard;
 
@@ -105,10 +108,10 @@ class _PeerCardState extends State<_PeerCard>
     final peer = super.widget.peer;
     final motrix = isMotrixShell;
     final type = peerCardTypeFor(widget.tab);
-    if (motrix && widget.tab == PeerTabIndex.ab && type == PeerUiType.tile) {
+    if (motrix && motrixTileTab(widget.tab) && type == PeerUiType.tile) {
       final model = Provider.of<PeerTabModel>(context);
       final host = _hostLabel(peer);
-      return MotrixBookPeerCard(
+      return MotrixPeerTile(
         peer: peer,
         details: [
           if (host.isNotEmpty) host,
@@ -116,7 +119,9 @@ class _PeerCardState extends State<_PeerCard>
         ].join(' · '),
         statusLabel: _statusLabel(peer.online),
         passwordLabel:
-            _shouldBuildPasswordIcon(peer) ? translate('Password') : null,
+            widget.tab == PeerTabIndex.ab && _shouldBuildPasswordIcon(peer)
+                ? translate('Password')
+                : null,
         selected: model.multiSelectionMode && model.isPeerSelected(peer.id),
         tags: peer.tags.isEmpty
             ? null
@@ -611,7 +616,7 @@ class _PeerCardState extends State<_PeerCard>
 
   Widget _actionMore(Peer peer, {required bool compact}) {
     if (compact) {
-      return MotrixBookMenuButton(
+      return MotrixPeerMenuButton(
         tooltip: translate('More'),
         onOpen: (position) {
           _menuPos = position;
@@ -855,9 +860,9 @@ TextStyle? _detailStyle(ThemeData theme, {bool compact = false}) =>
       height: 1.2,
     );
 
-/// A compact address-book entry. The parent supplies permitted details and
+/// A compact Motrix device tile. The parent supplies permitted details and
 /// actions, so the tile can render independently of the connection service.
-class MotrixBookPeerCard extends StatefulWidget {
+class MotrixPeerTile extends StatefulWidget {
   final Peer peer;
   final String details;
   final String statusLabel;
@@ -868,7 +873,7 @@ class MotrixBookPeerCard extends StatefulWidget {
   final VoidCallback onSelect;
   final VoidCallback? onConnect;
 
-  const MotrixBookPeerCard({
+  const MotrixPeerTile({
     super.key,
     required this.peer,
     required this.details,
@@ -882,10 +887,10 @@ class MotrixBookPeerCard extends StatefulWidget {
   });
 
   @override
-  State<MotrixBookPeerCard> createState() => _MotrixBookPeerCardState();
+  State<MotrixPeerTile> createState() => _MotrixPeerTileState();
 }
 
-class _MotrixBookPeerCardState extends State<MotrixBookPeerCard> {
+class _MotrixPeerTileState extends State<MotrixPeerTile> {
   bool _hovered = false;
 
   @override
@@ -907,7 +912,7 @@ class _MotrixBookPeerCardState extends State<MotrixBookPeerCard> {
           curve: Curves.easeOut,
           decoration: BoxDecoration(
             color: fill,
-            borderRadius: BorderRadius.circular(999),
+            borderRadius: BorderRadius.circular(21),
             border: Border.all(
               color: widget.selected
                   ? accent
@@ -920,10 +925,15 @@ class _MotrixBookPeerCardState extends State<MotrixBookPeerCard> {
             behavior: HitTestBehavior.opaque,
             onTap: widget.onSelect,
             onLongPress: widget.onSelect,
-            child: Row(children: [
+            child:
+                Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               Expanded(child: _identity(theme, fill)),
-              widget.action,
-              const SizedBox(width: 4),
+              SizedBox(
+                  width: 30,
+                  child: Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: widget.action,
+                  )),
             ]),
           ),
         ),
@@ -934,7 +944,8 @@ class _MotrixBookPeerCardState extends State<MotrixBookPeerCard> {
   Widget _identity(ThemeData theme, Color fill) {
     final id = _displayId(widget.peer);
     final title = widget.peer.alias.isEmpty ? id : widget.peer.alias;
-    final subtitle = widget.details.isEmpty && title != id ? id : widget.details;
+    final subtitle =
+        widget.details.isEmpty && title != id ? id : widget.details;
     // Keep double-click detection off the menu so it opens immediately.
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
@@ -944,29 +955,44 @@ class _MotrixBookPeerCardState extends State<MotrixBookPeerCard> {
         Center(child: _deviceBadge(theme, id, fill)),
         const SizedBox(width: 9),
         Expanded(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            mainAxisAlignment: MainAxisAlignment.center,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _MotrixPeerTitle(title, maxLines: 1),
-              if (subtitle.isNotEmpty || widget.tags != null) ...[
-                const SizedBox(height: 1),
-                Row(children: [
-                  if (subtitle.isNotEmpty)
-                    Expanded(
-                      child: Tooltip(
-                        message: subtitle,
-                        child: Text(subtitle,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: _detailStyle(theme, compact: true)),
-                      ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 3.5),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Tooltip(
+                  message: title,
+                  excludeFromSemantics: true,
+                  child: Text(
+                    title.replaceAll(RegExp(r'[\r\n]+'), ' '),
+                    softWrap: true,
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                      height: 1.2,
                     ),
-                  if (widget.tags != null) widget.tags!,
-                ]),
+                  ),
+                ),
+                if (subtitle.isNotEmpty || widget.tags != null) ...[
+                  const SizedBox(height: 1),
+                  Row(children: [
+                    if (subtitle.isNotEmpty)
+                      Expanded(
+                        child: Tooltip(
+                          message: subtitle,
+                          child: Text(subtitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: _detailStyle(theme, compact: true)),
+                        ),
+                      ),
+                    if (widget.tags != null) widget.tags!,
+                  ]),
+                ],
               ],
-            ],
+            ),
           ),
         ),
       ]),
@@ -1046,14 +1072,14 @@ class _MotrixBookPeerCardState extends State<MotrixBookPeerCard> {
 
 class _MotrixPeerTitle extends StatelessWidget {
   final String title;
-  final int maxLines;
+  static const maxLines = 2;
 
-  const _MotrixPeerTitle(this.title, {this.maxLines = 2});
+  const _MotrixPeerTitle(this.title);
 
   @override
   Widget build(BuildContext context) {
     final style = Theme.of(context).textTheme.titleSmall?.copyWith(
-          fontSize: maxLines == 1 ? 13.5 : 14,
+          fontSize: 14,
           fontWeight: FontWeight.w600,
           height: 1.2,
         );
@@ -1076,7 +1102,7 @@ class _MotrixPeerTitle extends StatelessWidget {
             maxLines: maxLines,
           )..layout(maxWidth: bounds.maxWidth);
           final overflow = painter.didExceedMaxLines;
-          final cut = overflow && maxLines == 2
+          final cut = overflow
               ? painter.getLineBoundary(const TextPosition(offset: 0)).end
               : 0;
           painter.dispose();
@@ -2106,12 +2132,12 @@ Widget getOnline(double rightPadding, bool online, {double size = 14}) {
               radius: 3, backgroundColor: online ? Colors.green : kColorWarn)));
 }
 
-/// The compact menu keeps a full-height target around its circular hover area.
-class MotrixBookMenuButton extends StatelessWidget {
+/// The compact menu keeps a generous target around its circular hover area.
+class MotrixPeerMenuButton extends StatelessWidget {
   final String tooltip;
   final ValueChanged<RelativeRect> onOpen;
 
-  const MotrixBookMenuButton({
+  const MotrixPeerMenuButton({
     super.key,
     required this.tooltip,
     required this.onOpen,
@@ -2122,11 +2148,12 @@ class MotrixBookMenuButton extends StatelessWidget {
     final theme = Theme.of(context);
     return SizedBox(
       width: 26,
-      height: double.infinity,
+      height: 40,
       child: Material(
         type: MaterialType.transparency,
         child: IconButton(
           tooltip: tooltip,
+          constraints: const BoxConstraints(minHeight: 32),
           padding: EdgeInsets.zero,
           splashRadius: 13,
           hoverColor: theme.colorScheme.primary.withOpacity(.12),

@@ -1,9 +1,13 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_hbb/common.dart' show MyTheme;
 import 'package:flutter_hbb/common/widgets/peer_card.dart';
+import 'package:flutter_hbb/common/widgets/peers_view.dart';
 import 'package:flutter_hbb/models/peer_model.dart';
+import 'package:flutter_hbb/models/peer_tab_model.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:visibility_detector/visibility_detector.dart';
 
 void main() {
   Widget tile({
@@ -34,20 +38,23 @@ void main() {
           child: Center(
             child: SizedBox(
               width: width,
-              height: 42 * scale,
-              child: MotrixBookPeerCard(
-                onConnect: selected ? null : onConnect,
-                onSelect: onSelect ?? () {},
-                peer: peer,
-                details: details,
-                statusLabel: online ? 'В сети' : 'Не в сети',
-                passwordLabel: shared ? 'Пароль' : null,
-                selected: selected,
-                tags: tags,
-                action: selected
-                    ? const Icon(Icons.check_box)
-                    : MotrixBookMenuButton(
-                        tooltip: 'Ещё', onOpen: onMenu ?? (_) {}),
+              child: MotrixPeerTileGrid(
+                source: [peer],
+                itemCount: 1,
+                itemBuilder: (_, __) => MotrixPeerTile(
+                  onConnect: selected ? null : onConnect,
+                  onSelect: onSelect ?? () {},
+                  peer: peer,
+                  details: details,
+                  statusLabel: online ? 'В сети' : 'Не в сети',
+                  passwordLabel: shared ? 'Пароль' : null,
+                  selected: selected,
+                  tags: tags,
+                  action: selected
+                      ? const Icon(Icons.check_box)
+                      : MotrixPeerMenuButton(
+                          tooltip: 'Ещё', onOpen: onMenu ?? (_) {}),
+                ),
               ),
             ),
           ),
@@ -56,16 +63,38 @@ void main() {
     );
   }
 
+  test('address book, discovered devices and groups share the compact view',
+      () {
+    for (final tab in [PeerTabIndex.ab, PeerTabIndex.lan, PeerTabIndex.group]) {
+      expect(motrixTileTab(tab), isTrue);
+    }
+    expect(motrixTileTab(PeerTabIndex.recent), isFalse);
+    expect(motrixTileTab(PeerTabIndex.fav), isFalse);
+  });
+
+  test('ID and host tiles use the available width on both device pages', () {
+    final devices = [
+      Peer.fromJson({'id': '123456789', 'hostname': 'PC-02'})
+    ];
+    for (final (width, count) in [(1018.0, 4), (780.0, 3)]) {
+      final layout = motrixTileLayout(width: width, scale: 1, source: devices);
+      expect(layout.columns, count);
+      expect(
+          layout.width * count + layout.gap * (count - 1), closeTo(width, .01));
+      expect(layout.minHeight, 42);
+    }
+  });
+
   testWidgets('book tile aligns the name and host and keeps status visible',
       (t) async {
     await t.pumpWidget(tile(shared: true));
-    expect(t.getSize(find.byType(MotrixBookPeerCard)), const Size(220, 42));
+    expect(t.getSize(find.byType(MotrixPeerTile)), const Size(220, 42));
     expect(t.getTopLeft(find.text('Касса 02')).dx,
         t.getTopLeft(find.text('POS-02')).dx);
     final titleTop = t.getTopLeft(find.text('Касса 02')).dy;
     final hostBottom = t.getBottomLeft(find.text('POS-02')).dy;
     expect((titleTop + hostBottom) / 2,
-        closeTo(t.getCenter(find.byType(MotrixBookPeerCard)).dy, 1));
+        closeTo(t.getCenter(find.byType(MotrixPeerTile)).dy, 1));
     expect(find.byTooltip('В сети'), findsOneWidget);
     expect(find.byIcon(Icons.check_circle_rounded), findsOneWidget);
     expect(find.byIcon(Icons.key_rounded).hitTestable(), findsOneWidget);
@@ -77,11 +106,10 @@ void main() {
     await t.pumpWidget(tile(alias: '', details: ''));
     await t.pumpAndSettle();
     expect(t.getCenter(find.byTooltip('123 456 789')).dy,
-        closeTo(t.getCenter(find.byType(MotrixBookPeerCard)).dy, 1));
+        closeTo(t.getCenter(find.byType(MotrixPeerTile)).dy, 1));
   });
 
-  testWidgets(
-      'long aliases keep the identifying suffix with tags at large scale',
+  testWidgets('the whole alias wraps above the details at large scale',
       (t) async {
     const name = 'Магазин на центральной площади КСС-017';
     await t.pumpWidget(tile(
@@ -94,9 +122,75 @@ void main() {
       shared: true,
     ));
     expect(find.byTooltip(name), findsOneWidget);
-    expect(find.text('КСС-017'), findsOneWidget);
+    final paragraph = t.renderObject<RenderParagraph>(find.text(name));
+    expect(paragraph.didExceedMaxLines, isFalse);
+    expect(paragraph.maxLines, isNull);
+    expect(t.getSize(find.byType(MotrixPeerTile)).height, greaterThan(63));
+    expect(t.getBottomLeft(find.text(name)).dy,
+        lessThan(t.getTopLeft(find.textContaining('operator@')).dy));
     expect(find.text('+3'), findsOneWidget);
     expect(find.byIcon(Icons.check_box), findsOneWidget);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets(
+      'long full names grow only their row and filtering keeps the width',
+      (t) async {
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(950, 620);
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    final controller = VisibilityDetectorController.instance;
+    final interval = controller.updateInterval;
+    controller.updateInterval = Duration.zero;
+    addTearDown(() => controller.updateInterval = interval);
+    const name = 'Соколова-Васильева Александра Константиновна';
+    final peers = List.generate(
+        7,
+        (i) => Peer.fromJson({
+              'id': '12345678$i',
+              'alias': i == 0 ? name : 'Касса $i',
+            }));
+    Widget results(List<Peer> visible) => MaterialApp(
+          theme: MyTheme.darkTheme,
+          home: Scaffold(
+              body: MotrixPeerTileGrid(
+            source: peers,
+            itemCount: visible.length,
+            itemBuilder: (_, i) {
+              final peer = visible[i];
+              return VisibilityDetector(
+                key: ValueKey(peer.id),
+                onVisibilityChanged: (_) {},
+                child: MotrixPeerTile(
+                  peer: peer,
+                  details: '',
+                  statusLabel: 'В сети',
+                  selected: false,
+                  onConnect: () {},
+                  onSelect: () {},
+                  action: MotrixPeerMenuButton(tooltip: 'Ещё', onOpen: (_) {}),
+                ),
+              );
+            },
+          )),
+        );
+    await t.pumpWidget(results(peers));
+    Rect bounds(int i) => t.getRect(find.byKey(ValueKey(peers[i].id)));
+    final first = bounds(0);
+    expect(first.width, 310);
+    expect(first.height, greaterThan(42));
+    expect(bounds(2).height, first.height);
+    expect(bounds(3).height, 42);
+    expect(bounds(3).top, first.bottom + 10);
+    expect(bounds(6).width, first.width);
+    expect(t.getBottomLeft(find.text(name)).dy,
+        lessThan(t.getTopLeft(find.text('123 456 780')).dy));
+    expect(first.contains(t.getCenter(find.text('123 456 780'))), isTrue);
+    await t.pumpWidget(results([peers.last]));
+    expect(bounds(6).width, first.width);
+    expect(bounds(6).height, 42);
+    expect(bounds(6).topLeft, first.topLeft);
     expect(t.takeException(), isNull);
   });
 
@@ -104,10 +198,7 @@ void main() {
       (t) async {
     for (final alias in ['', 'Склад']) {
       await t.pumpWidget(tile(alias: alias, details: ''));
-      // Narrow layouts can split a long identifier to keep its suffix visible.
-      final text = t.widgetList<Text>(find.descendant(
-          of: find.byType(MotrixBookPeerCard), matching: find.byType(Text)));
-      expect(text.map((item) => item.data).join(), '${alias}123 456 789');
+      expect(find.text('123 456 789'), findsOneWidget);
       expect(find.byTooltip('123 456 789'), findsOneWidget);
       expect(find.textContaining('hidden'), findsNothing);
     }
@@ -115,7 +206,7 @@ void main() {
 
   testWidgets('hover clears on exit while selected tiles retain their accent',
       (t) async {
-    final card = find.byType(MotrixBookPeerCard);
+    final card = find.byType(MotrixPeerTile);
     BoxDecoration surface() => t
         .widget<AnimatedContainer>(find
             .descendant(of: card, matching: find.byType(AnimatedContainer))
@@ -148,7 +239,7 @@ void main() {
       onConnect: () => connections++,
       onSelect: () => selections++,
     ));
-    final menu = find.byType(MotrixBookMenuButton);
+    final menu = find.byType(MotrixPeerMenuButton);
     final rect = t.getRect(menu);
     await t.tap(menu);
     await t.pump();

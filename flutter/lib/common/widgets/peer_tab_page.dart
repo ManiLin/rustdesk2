@@ -225,7 +225,11 @@ class _PeerTabPageState extends State<PeerTabPage>
                 alignment: Alignment.centerLeft,
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 420),
-                  child: const PeerSearchBar(alwaysVisible: true),
+                  child: PeerSearchBar(
+                    alwaysVisible: true,
+                    rounded: model.currentTab == PeerTabIndex.lan.index ||
+                        model.currentTab == PeerTabIndex.group.index,
+                  ),
                 ),
               ),
             ),
@@ -381,7 +385,7 @@ class _PeerTabPageState extends State<PeerTabPage>
     return PeerViewDropdown();
   }
 
-  Widget _createMultiSelection() {
+  Widget _createMultiSelection(BuildContext context) {
     final textColor = Theme.of(context).textTheme.titleLarge?.color;
     final model = Provider.of<PeerTabModel>(context);
     return _hoverAction(
@@ -701,7 +705,7 @@ class _PeerTabPageState extends State<PeerTabPage>
         maintainState: separateSearch,
         maintainAnimation: separateSearch,
         maintainSize: separateSearch,
-        child: _createMultiSelection(),
+        child: Builder(builder: _createMultiSelection),
       ),
       _createPeerViewTypeSwitch(context),
       Offstage(
@@ -770,7 +774,7 @@ class _PeerTabPageState extends State<PeerTabPage>
             index: PeerTabIndex.group, loading: gFFI.groupModel.groupLoading),
     ];
     final List<Widget> dynamicActions = [
-      if (model.currentTabCachedPeers.isNotEmpty) _createMultiSelection(),
+      if (model.currentTabCachedPeers.isNotEmpty) _createMultiSelection(context),
       if (model.currentTab != PeerTabIndex.recent.index) PeerSortDropdown(),
       if (model.currentTab == PeerTabIndex.ab.index) _toggleTags()
     ];
@@ -800,8 +804,10 @@ class _PeerTabPageState extends State<PeerTabPage>
 
 class PeerSearchBar extends StatefulWidget {
   final bool alwaysVisible;
+  final bool rounded;
 
-  const PeerSearchBar({super.key, this.alwaysVisible = false});
+  const PeerSearchBar(
+      {super.key, this.alwaysVisible = false, this.rounded = false});
 
   @override
   State<StatefulWidget> createState() => _PeerSearchBarState();
@@ -851,12 +857,17 @@ class _PeerSearchBarState extends State<PeerSearchBar> {
           margin: widget.alwaysVisible
               ? null
               : const EdgeInsets.symmetric(horizontal: 3),
-          decoration: homeIconButtonDecoration(context),
+          decoration: widget.rounded
+              ? BoxDecoration(
+                  color: homeFillColor(context),
+                  borderRadius: BorderRadius.circular(20),
+                )
+              : homeIconButtonDecoration(context),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
               Padding(
-                padding: const EdgeInsets.all(7),
+                padding: EdgeInsets.all(widget.rounded ? 11 : 7),
                 child: Icon(Icons.search_rounded, size: 18, color: hintColor),
               ),
               Expanded(

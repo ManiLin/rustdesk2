@@ -38,25 +38,86 @@ int motrixPeerColumns({
   return ((width + gap) ~/ (minWidth + gap)).clamp(1, 4);
 }
 
-/// Fit an extra column when a small reduction in tile width is sufficient.
-/// A short last row or an active search never stretches the remaining tiles.
-({int columns, double width, double height, double gap}) motrixAddressBookGrid({
+/// A filtered list keeps the column widths of its source, even on the last row.
+({int columns, double width, double minHeight, double gap}) motrixTileLayout({
   required double width,
   required double scale,
+  required Iterable<Peer> source,
 }) {
   const gap = 10.0;
-  // Squeeze up to four tiles into a typical window. On wider displays only
-  // add another column once a full-size tile fits.
-  final fullColumns = (width + gap) ~/ (220 * scale + gap);
-  final compactColumns = (width + gap) ~/ (195 * scale + gap);
+  final longNames = source.any((peer) => peer.alias.length > 16);
+  // Give user@host a little more room when the ID is the primary label.
+  final hosts = !longNames &&
+      source.any((peer) => peer.alias.isEmpty && peer.hostname.isNotEmpty);
+  final preferred = (longNames ? 320.0 : 220.0) * scale;
+  final minimum = (longNames ? 276.0 : 195.0) * scale;
+  final fullColumns = (width + gap) ~/ (preferred + gap);
+  final compactColumns = (width + gap) ~/ (minimum + gap);
   final columns = math.max(fullColumns, compactColumns.clamp(1, 4));
   final available = (width - (columns - 1) * gap) / columns;
   return (
     columns: columns,
-    width: math.min(220.0 * scale, available),
-    height: 42.0 * scale,
+    width: math.min(hosts ? 260.0 * scale : preferred, available),
+    minHeight: 42.0 * scale,
     gap: gap,
   );
+}
+
+/// Lay out only visible rows. A long name grows its own row without forcing
+/// every device in the book to reserve space for the longest name.
+class MotrixPeerTileGrid extends StatelessWidget {
+  final Iterable<Peer> source;
+  final int itemCount;
+  final IndexedWidgetBuilder itemBuilder;
+  final ScrollController? controller;
+
+  const MotrixPeerTileGrid({
+    super.key,
+    required this.source,
+    required this.itemCount,
+    required this.itemBuilder,
+    this.controller,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final scale =
+        math.max(1.0, MediaQuery.textScalerOf(context).scale(14) / 14);
+    return LayoutBuilder(builder: (context, bounds) {
+      final layout = motrixTileLayout(
+        width: bounds.maxWidth,
+        scale: scale,
+        source: source,
+      );
+      return ListView.builder(
+        controller: controller,
+        padding: EdgeInsets.zero,
+        itemCount: (itemCount + layout.columns - 1) ~/ layout.columns,
+        itemBuilder: (context, row) {
+          final first = row * layout.columns;
+          final end = math.min(first + layout.columns, itemCount);
+          return Padding(
+            padding: EdgeInsets.only(top: first == 0 ? 0 : layout.gap),
+            child: IntrinsicHeight(
+              child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (int i = first; i < end; i++) ...[
+                      if (i > first) SizedBox(width: layout.gap),
+                      ConstrainedBox(
+                        constraints:
+                            BoxConstraints.tightFor(width: layout.width)
+                                .copyWith(minHeight: layout.minHeight),
+                        child: itemBuilder(context, i),
+                      ),
+                    ],
+                  ]),
+            ),
+          );
+        },
+      );
+    });
+  }
 }
 
 class PeerSortType {
@@ -278,7 +339,7 @@ class _PeersViewState extends State<_PeersView>
   String _cardId(String id) => widget.peers.name + id;
   String _peerId(String cardId) => cardId.replaceAll(widget.peers.name, '');
 
-  Widget _buildItems(List<Peer> peers) {
+  Widget _buildItems(List<Peer> peers, List<Peer> source) {
     final portrait = stateGlobal.isPortrait.isTrue;
     final type = peerCardTypeFor(widget.peerTabIndex);
     final motrix = isMotrixShell;
@@ -320,34 +381,32 @@ class _PeersViewState extends State<_PeersView>
       );
     }
 
+    if (type == PeerUiType.tile && motrixTileTab(widget.peerTabIndex)) {
+      return MotrixPeerTileGrid(
+        key: PageStorageKey((widget.peerTabIndex, type)),
+        source: source,
+        controller: _scrollController,
+        itemCount: peers.length,
+        itemBuilder: item,
+      );
+    }
+
     return LayoutBuilder(builder: (context, constraints) {
-      final width = constraints.maxWidth;
-      final compact = _motrixBook && type == PeerUiType.tile
-          ? motrixAddressBookGrid(width: width, scale: scale)
-          : null;
-      final gap = compact?.gap ?? space;
-      final columns = compact?.columns ??
-          motrixPeerColumns(
-            book: widget.peers.peers,
-            largeTiles: grid,
-            width: width,
-            gap: gap,
-            scale: scale,
-          );
-      final trailing = compact == null
-          ? 0.0
-          : math.max(
-              0.0, width - columns * compact.width - (columns - 1) * gap);
+      final columns = motrixPeerColumns(
+        book: widget.peers.peers,
+        largeTiles: grid,
+        width: constraints.maxWidth,
+        gap: space,
+        scale: scale,
+      );
       return GridView.builder(
         key: PageStorageKey((widget.peerTabIndex, type)),
         controller: _scrollController,
-        padding:
-            compact == null ? null : EdgeInsetsDirectional.only(end: trailing),
         gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
           crossAxisCount: columns,
-          crossAxisSpacing: gap,
-          mainAxisSpacing: gap,
-          mainAxisExtent: compact?.height ?? (grid ? 136.0 : 68.0) * scale,
+          crossAxisSpacing: space,
+          mainAxisSpacing: space,
+          mainAxisExtent: (grid ? 136.0 : 68.0) * scale,
         ),
         itemCount: peers.length,
         itemBuilder: item,
@@ -376,7 +435,7 @@ class _PeersViewState extends State<_PeersView>
         }
         final content = peers.isEmpty && isMotrixShell
             ? _noMatches(book)
-            : Obx(() => _buildItems(peers));
+            : Obx(() => _buildItems(peers, source));
         if (book == null) return content;
         return _bookResults(book, content, peers, matches.length);
       },

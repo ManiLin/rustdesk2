@@ -123,13 +123,17 @@ class _PeerCardState extends State<_PeerCard>
 
   Widget _buildLandscape() {
     final peer = super.widget.peer;
-    final motrix = isMotrixShell;
     final type = peerCardTypeFor(widget.tab);
-    if (motrix && motrixTileTab(widget.tab) && type == PeerUiType.tile) {
+    if (isMotrixShell) {
       final model = Provider.of<PeerTabModel>(context);
       final host = _hostLabel(peer);
       return MotrixPeerTile(
         peer: peer,
+        type: type,
+        // Keep thumbnails on views that already request them from the portal.
+        wallpaper: type == PeerUiType.tile && motrixTileTab(widget.tab)
+            ? null
+            : PeerWallpaper(peerId: peer.id, fallback: const SizedBox.shrink()),
         details: [
           if (host.isNotEmpty) host,
           if (_showNote(peer)) peer.note,
@@ -140,9 +144,7 @@ class _PeerCardState extends State<_PeerCard>
                 ? translate('Password')
                 : null,
         selected: model.multiSelectionMode && model.isPeerSelected(peer.id),
-        tags: peer.tags.isEmpty
-            ? null
-            : _motrixTags(context, peer, compact: true),
+        tags: peer.tags.isEmpty ? null : _motrixTags(context, peer),
         action: checkBoxOrActionMoreLandscape(peer, isTile: true),
         onSelect: () => model.select(peer),
         onConnect: model.multiSelectionMode
@@ -171,25 +173,9 @@ class _PeerCardState extends State<_PeerCard>
       },
       onExit: (evt) => deco.value = restingDecoration,
       child: gestureDetector(
-        child: motrix
-            ? Obx(() => Container(
-                  foregroundDecoration: deco.value,
-                  decoration: BoxDecoration(
-                    color: Theme.of(context).cardColor,
-                    borderRadius: radius,
-                  ),
-                  child: _MotrixPeerBody(
-                    peer: peer,
-                    type: type,
-                    host: _hostLabel(peer),
-                    showNote: _showNote(peer),
-                    showKey: _shouldBuildPasswordIcon(peer),
-                    action: checkBoxOrActionMoreLandscape(peer, isTile: false),
-                  ),
-                ))
-            : type == PeerUiType.grid
-                ? _buildPeerCard(context, peer, deco)
-                : _buildPeerTile(context, peer, deco),
+        child: type == PeerUiType.grid
+            ? _buildPeerCard(context, peer, deco)
+            : _buildPeerTile(context, peer, deco),
       ),
     );
   }
@@ -676,174 +662,8 @@ class _PeerCardState extends State<_PeerCard>
 // Keep connection parameters out of displayed IDs and tooltips.
 String _displayId(Peer peer) => formatID(peer.id.split('?').first);
 
-class _MotrixPeerBody extends StatelessWidget {
-  final Peer peer;
-  final PeerUiType type;
-  final String host;
-  final bool showNote;
-  final bool showKey;
-  final Widget action;
-
-  const _MotrixPeerBody({
-    required this.peer,
-    required this.type,
-    required this.host,
-    required this.showNote,
-    required this.showKey,
-    required this.action,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final id = _displayId(peer);
-    final title = _MotrixPeerTitle(peer.alias.isEmpty ? id : peer.alias);
-    final hasId = peer.alias.isNotEmpty && id.isNotEmpty && peer.alias != id;
-    final details = [
-      if (host.isNotEmpty) host,
-      if (showNote) peer.note,
-    ];
-    final secondary = _detailStyle(theme);
-    Widget detail(String value) => Tooltip(
-          message: value,
-          child: Text(value,
-              style: secondary, maxLines: 1, overflow: TextOverflow.ellipsis),
-        );
-
-    final tags = _motrixTags(context, peer);
-    final badge = _badge(theme);
-    final identifier = detail(hasId ? 'ID  $id' : peer.platform);
-    if (type == PeerUiType.grid) {
-      return Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(children: [
-              badge,
-              const SizedBox(width: 12),
-              Expanded(child: identifier),
-              action,
-            ]),
-            const Spacer(),
-            title,
-            const SizedBox(height: 4),
-            Row(children: [
-              Expanded(child: detail(details.join(' · '))),
-              tags,
-            ]),
-          ],
-        ),
-      );
-    }
-
-    return Padding(
-      padding: const EdgeInsets.only(left: 10, right: 8),
-      child: LayoutBuilder(builder: (context, bounds) {
-        final wide = type == PeerUiType.list &&
-            bounds.maxWidth >= 40 * MediaQuery.textScalerOf(context).scale(14);
-        final info = details.isEmpty && hasId ? [id] : details;
-        return Row(children: [
-          badge,
-          const SizedBox(width: 12),
-          if (wide) ...[
-            Expanded(flex: 4, child: title),
-            const SizedBox(width: 16),
-            Expanded(
-              flex: 3,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: details.map(detail).toList(),
-              ),
-            ),
-            const SizedBox(width: 16),
-            Expanded(flex: 2, child: identifier),
-            SizedBox(
-              width: 52,
-              child: Align(alignment: Alignment.centerRight, child: tags),
-            ),
-          ] else
-            Expanded(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  title,
-                  if (info.isNotEmpty || peer.tags.isNotEmpty) ...[
-                    const SizedBox(height: 3),
-                    Row(children: [
-                      for (final value in info)
-                        Expanded(
-                          child: Padding(
-                            padding: const EdgeInsets.only(right: 4),
-                            child: detail(value),
-                          ),
-                        ),
-                      tags,
-                    ]),
-                  ],
-                ],
-              ),
-            ),
-          const SizedBox(width: 6),
-          action,
-        ]);
-      }),
-    );
-  }
-
-  Widget _badge(ThemeData theme) {
-    final background = theme.brightness == Brightness.dark
-        ? const Color(0xFF37494A)
-        : const Color(0xFF586D70);
-    return SizedBox.square(
-      dimension: 40,
-      child: Stack(clipBehavior: Clip.none, children: [
-        Positioned.fill(
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(10),
-            child: PeerWallpaper(
-              peerId: peer.id,
-              fallback: ColoredBox(color: background),
-            ),
-          ),
-        ),
-        Center(child: getPlatformImage(peer.platform, size: 21)),
-        Positioned(
-          bottom: -3,
-          right: -3,
-          child: DecoratedBox(
-            decoration:
-                BoxDecoration(color: theme.cardColor, shape: BoxShape.circle),
-            child: Padding(
-              padding: const EdgeInsets.all(2),
-              child: getOnline(0, peer.online),
-            ),
-          ),
-        ),
-        if (showKey)
-          Positioned(
-            left: -3,
-            top: -3,
-            child: Tooltip(
-              message: translate('Password'),
-              child: CircleAvatar(
-                radius: 8,
-                backgroundColor: theme.cardColor,
-                child: Icon(Icons.key_rounded,
-                    size: 13, color: theme.colorScheme.onSurface),
-              ),
-            ),
-          ),
-      ]),
-    );
-  }
-}
-
-Widget _motrixTags(BuildContext context, Peer peer, {bool compact = false}) {
+Widget _motrixTags(BuildContext context, Peer peer) {
   final tags = peer.tags;
-  if (tags.isEmpty) return const SizedBox.shrink();
   return Tooltip(
     message: '${translate('Tags')}: ${tags.join(', ')}',
     child: ConstrainedBox(
@@ -863,24 +683,24 @@ Widget _motrixTags(BuildContext context, Peer peer, {bool compact = false}) {
             ),
           if (tags.length > 2)
             Text(' +${tags.length - 2}',
-                style: _detailStyle(Theme.of(context), compact: compact)),
+                style: _detailStyle(Theme.of(context))),
         ]),
       ),
     ),
   );
 }
 
-TextStyle? _detailStyle(ThemeData theme, {bool compact = false}) =>
-    theme.textTheme.bodySmall?.copyWith(
+TextStyle? _detailStyle(ThemeData theme) => theme.textTheme.bodySmall?.copyWith(
       color: theme.colorScheme.onSurface.withOpacity(.72),
-      fontSize: compact ? 11.5 : null,
+      fontSize: 11.5,
       height: 1.2,
     );
 
-/// A compact Motrix device tile. The parent supplies permitted details and
-/// actions, so the tile can render independently of the connection service.
+/// All Motrix views share the same identity, status and interaction targets.
 class MotrixPeerTile extends StatefulWidget {
   final Peer peer;
+  final PeerUiType type;
+  final Widget? wallpaper;
   final String details;
   final String statusLabel;
   final String? passwordLabel;
@@ -893,6 +713,8 @@ class MotrixPeerTile extends StatefulWidget {
   const MotrixPeerTile({
     super.key,
     required this.peer,
+    this.type = PeerUiType.tile,
+    this.wallpaper,
     required this.details,
     required this.statusLabel,
     this.passwordLabel,
@@ -912,6 +734,17 @@ class _MotrixPeerTileState extends State<MotrixPeerTile> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.type == PeerUiType.list) {
+      return LayoutBuilder(builder: (context, bounds) {
+        final wide =
+            bounds.maxWidth >= 40 * MediaQuery.textScalerOf(context).scale(14);
+        return IntrinsicHeight(child: _surface(context, wide: wide));
+      });
+    }
+    return _surface(context);
+  }
+
+  Widget _surface(BuildContext context, {bool wide = false}) {
     final theme = Theme.of(context);
     final accent = theme.colorScheme.primary;
     final base =
@@ -929,7 +762,8 @@ class _MotrixPeerTileState extends State<MotrixPeerTile> {
           curve: Curves.easeOut,
           decoration: BoxDecoration(
             color: fill,
-            borderRadius: BorderRadius.circular(21),
+            borderRadius:
+                BorderRadius.circular(widget.type == PeerUiType.list ? 26 : 21),
             border: Border.all(
               color: widget.selected
                   ? accent
@@ -944,9 +778,9 @@ class _MotrixPeerTileState extends State<MotrixPeerTile> {
             onLongPress: widget.onSelect,
             child:
                 Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              Expanded(child: _identity(theme, fill)),
+              Expanded(child: _identity(theme, fill, wide)),
               SizedBox(
-                  width: 30,
+                  width: widget.type == PeerUiType.tile ? 30 : 36,
                   child: Align(
                     alignment: AlignmentDirectional.centerStart,
                     child: widget.action,
@@ -958,61 +792,98 @@ class _MotrixPeerTileState extends State<MotrixPeerTile> {
     );
   }
 
-  Widget _identity(ThemeData theme, Color fill) {
-    final id = _displayId(widget.peer);
-    final title = widget.peer.alias.isEmpty ? id : widget.peer.alias;
-    final subtitle =
-        widget.details.isEmpty && title != id ? id : widget.details;
+  Widget _identity(ThemeData theme, Color fill, bool wide) {
+    final peer = widget.peer;
+    final id = _displayId(peer);
+    final name = peer.alias.trim();
+    final hasName =
+        name.isNotEmpty && name != id && name != peer.id.split('?').first;
+    final title = hasName ? name : id;
+    final compact = widget.type == PeerUiType.tile;
+    final large = widget.type == PeerUiType.grid;
+    final details = widget.details;
+    final label = Tooltip(
+      message: title,
+      excludeFromSemantics: true,
+      child: Text(
+        title.replaceAll(RegExp(r'[\r\n]+'), ' '),
+        softWrap: true,
+        style: theme.textTheme.titleSmall?.copyWith(
+          fontSize: large
+              ? 15
+              : compact
+                  ? 13.5
+                  : 14,
+          fontWeight: FontWeight.w600,
+          height: 1.2,
+        ),
+      ),
+    );
+    final detailStyle = _detailStyle(theme);
+    Widget detail(String value, {int lines = 1}) => Tooltip(
+          message: value,
+          child: Text(value,
+              maxLines: lines,
+              overflow: TextOverflow.ellipsis,
+              style: compact
+                  ? detailStyle
+                  : detailStyle?.copyWith(fontSize: 12.5)),
+        );
+
+    final showId = hasName && (!compact || details.isEmpty);
+    final subtitle = showId ? id : details;
     // Keep double-click detection off the menu so it opens immediately.
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onDoubleTap: widget.onConnect,
-      child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        const SizedBox(width: 4),
-        Center(child: _deviceBadge(theme, id, fill)),
-        const SizedBox(width: 9),
-        Expanded(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 3.5),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Tooltip(
-                  message: title,
-                  excludeFromSemantics: true,
-                  child: Text(
-                    title.replaceAll(RegExp(r'[\r\n]+'), ' '),
-                    softWrap: true,
-                    style: theme.textTheme.titleSmall?.copyWith(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w600,
-                      height: 1.2,
-                    ),
-                  ),
-                ),
-                if (subtitle.isNotEmpty || widget.tags != null) ...[
-                  const SizedBox(height: 1),
-                  Row(children: [
-                    if (subtitle.isNotEmpty)
-                      Expanded(
-                        child: Tooltip(
-                          message: subtitle,
-                          child: Text(subtitle,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: _detailStyle(theme, compact: true)),
-                        ),
-                      ),
-                    if (widget.tags != null) widget.tags!,
-                  ]),
-                ],
-              ],
-            ),
-          ),
+      child: Padding(
+        padding: EdgeInsetsDirectional.only(
+          start: compact ? 4 : 10,
+          top: compact ? 3.5 : 7,
+          bottom: compact ? 3.5 : 7,
         ),
-      ]),
+        child: Row(children: [
+          _deviceBadge(theme, id, fill),
+          SizedBox(width: compact ? 9 : 12),
+          if (wide) ...[
+            Expanded(flex: 4, child: label),
+            const SizedBox(width: 14),
+            Expanded(flex: 3, child: detail(details, lines: 2)),
+            const SizedBox(width: 14),
+            Expanded(flex: 2, child: detail(hasName ? id : peer.platform)),
+            SizedBox(
+                width: 52,
+                child: Align(
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: widget.tags,
+                )),
+          ] else
+            Expanded(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  label,
+                  if (subtitle.isNotEmpty || widget.tags != null) ...[
+                    SizedBox(height: compact ? 1 : 2),
+                    Row(children: [
+                      Expanded(
+                        child: subtitle.isEmpty
+                            ? const SizedBox.shrink()
+                            : detail(subtitle),
+                      ),
+                      if (widget.tags != null) widget.tags!,
+                    ]),
+                  ],
+                  if (showId && details.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    detail(details),
+                  ],
+                ],
+              ),
+            ),
+        ]),
+      ),
     );
   }
 
@@ -1034,14 +905,23 @@ class _MotrixPeerTileState extends State<MotrixPeerTile> {
     ];
     final color = palette[str2color(id).value % palette.length];
     final online = widget.peer.online;
+    final size = switch (widget.type) {
+      PeerUiType.grid => 46.0,
+      PeerUiType.tile => 32.0,
+      PeerUiType.list => 36.0,
+    };
     return SizedBox.square(
-      dimension: 32,
+      dimension: size,
       child: Stack(clipBehavior: Clip.none, children: [
         Positioned.fill(
           child: DecoratedBox(
             decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-            child:
-                Center(child: getPlatformImage(widget.peer.platform, size: 18)),
+            child: Stack(fit: StackFit.expand, children: [
+              if (widget.wallpaper != null) ClipOval(child: widget.wallpaper),
+              Center(
+                  child:
+                      getPlatformImage(widget.peer.platform, size: size * .55)),
+            ]),
           ),
         ),
         PositionedDirectional(
@@ -1057,7 +937,7 @@ class _MotrixPeerTileState extends State<MotrixPeerTile> {
                   online
                       ? Icons.check_circle_rounded
                       : Icons.remove_circle_outline,
-                  size: 13,
+                  size: widget.type == PeerUiType.grid ? 16 : 13,
                   color: online
                       ? (theme.brightness == Brightness.dark
                           ? Colors.greenAccent
@@ -1083,79 +963,6 @@ class _MotrixPeerTileState extends State<MotrixPeerTile> {
             ),
           ),
       ]),
-    );
-  }
-}
-
-class _MotrixPeerTitle extends StatelessWidget {
-  final String title;
-  static const maxLines = 2;
-
-  const _MotrixPeerTitle(this.title);
-
-  @override
-  Widget build(BuildContext context) {
-    final style = Theme.of(context).textTheme.titleSmall?.copyWith(
-          fontSize: 14,
-          fontWeight: FontWeight.w600,
-          height: 1.2,
-        );
-    // Let machine names wrap between components without changing the alias.
-    final text =
-        title.replaceAll(RegExp(r'[\r\n]+'), ' ').replaceAll('_', '_\u200B');
-    return Tooltip(
-      message: title,
-      excludeFromSemantics: true,
-      child: Semantics(
-        label: title,
-        excludeSemantics: true,
-        child: LayoutBuilder(builder: (context, bounds) {
-          // Use natural wrapping first. On very long names keep the identifying
-          // suffix on the last line, including domain suffixes and digits.
-          final painter = TextPainter(
-            text: TextSpan(text: text, style: style),
-            textDirection: Directionality.of(context),
-            textScaler: MediaQuery.textScalerOf(context),
-            maxLines: maxLines,
-          )..layout(maxWidth: bounds.maxWidth);
-          final overflow = painter.didExceedMaxLines;
-          final cut = overflow
-              ? painter.getLineBoundary(const TextPosition(offset: 0)).end
-              : 0;
-          painter.dispose();
-          if (!overflow) {
-            return Text(text,
-                style: style,
-                maxLines: maxLines,
-                overflow: TextOverflow.ellipsis);
-          }
-          final last = text.substring(cut).trimLeft().replaceAll('\u200B', '');
-          final suffix = last.characters.takeLast(7).toString();
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (cut > 0)
-                Text(text.substring(0, cut), style: style, maxLines: 1),
-              Row(children: [
-                Flexible(
-                  child: Text(last.substring(0, last.length - suffix.length),
-                      maxLines: 1,
-                      style: style,
-                      overflow: TextOverflow.ellipsis),
-                ),
-                ConstrainedBox(
-                  constraints: BoxConstraints(maxWidth: bounds.maxWidth * 0.65),
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text(suffix, style: style),
-                  ),
-                ),
-              ]),
-            ],
-          );
-        }),
-      ),
     );
   }
 }

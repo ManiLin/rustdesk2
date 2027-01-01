@@ -12,6 +12,7 @@ import 'package:flutter_hbb/common/widgets/peer_card.dart';
 import 'package:flutter_hbb/common/widgets/peers_view.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/widgets/motrix_address_book.dart';
+import 'package:flutter_hbb/desktop/widgets/motrix_book_menu.dart';
 import 'package:flutter_hbb/desktop/widgets/popup_menu.dart';
 import 'package:flutter_hbb/models/ab_model.dart';
 import 'package:flutter_hbb/models/peer_tab_model.dart';
@@ -37,6 +38,39 @@ Future<void> toggleAbTagsPanel() async {
       key: kOptionHideAbTagsPanel, value: hide ? 'Y' : defaultOptionNo);
   hideAbTagsPanel.value = hide;
 }
+
+List<BookMenuItem> motrixSortOptions() => [
+      for (final sort in PeerSortType.values)
+        BookMenuItem(
+          switch (sort) {
+            PeerSortType.remoteId => Icons.numbers_rounded,
+            PeerSortType.remoteHost => Icons.computer_rounded,
+            PeerSortType.username => Icons.person_outline_rounded,
+            _ => Icons.circle_outlined,
+          },
+          translate(sort),
+          checked: peerSort.value == sort,
+          onTap: () => setPeerSort(sort),
+        ),
+    ];
+
+List<BookMenuItem> motrixViewOptions(PeerTabIndex tab) {
+  if (isOptionFixed(kOptionPeerCardUiType)) return const [];
+  final current = peerCardTypeFor(tab);
+  return [
+    for (final type in PeerUiType.values)
+      BookMenuItem(type.icon, type.label,
+          checked: current == type, onTap: () => setPeerCardType(type)),
+  ];
+}
+
+typedef _BookSetting = ({
+  IconData icon,
+  String key,
+  String russianLabel,
+  bool checked,
+  ValueChanged<bool>? onChanged,
+});
 
 class AddressBook extends StatefulWidget {
   final EdgeInsets? menuPadding;
@@ -145,30 +179,11 @@ class _AddressBookState extends State<AddressBook> {
           LayoutBuilder(builder: (context, constraints) {
             final tools = Row(mainAxisSize: MainAxisSize.min, children: [
               Flexible(child: Obx(_buildBookTools)),
-              Builder(
-                  builder: (context) => IconButton(
-                        icon: const Icon(Icons.more_vert, size: 18),
-                        tooltip: translate('More'),
-                        constraints: const BoxConstraints.tightFor(
-                            width: 32, height: 36),
-                        padding: EdgeInsets.zero,
-                        onPressed: () {
-                          final button =
-                              context.findRenderObject() as RenderBox;
-                          final overlay = Overlay.of(context)
-                              .context
-                              .findRenderObject() as RenderBox;
-                          _showMenu(
-                            RelativeRect.fromRect(
-                              button.localToGlobal(Offset.zero,
-                                      ancestor: overlay) &
-                                  button.size,
-                              Offset.zero & overlay.size,
-                            ),
-                            hasToolbar: true,
-                          );
-                        },
-                      )),
+              MotrixBookMenuButton(
+                tooltip: translate('More'),
+                fillColor: homeFillColor(context),
+                items: _motrixMenuItems,
+              ),
             ]);
             if (legacy) {
               return Align(alignment: Alignment.centerRight, child: tools);
@@ -609,112 +624,132 @@ class _AddressBookState extends State<AddressBook> {
     );
   }
 
-  @protected
-  MenuEntryBase<String> syncMenuItem() {
-    final isOptFixed = isOptionFixed(syncAbOption);
-    return MenuEntrySwitch<String>(
-      switchType: SwitchType.scheckbox,
-      text: translate('Sync with recent sessions'),
-      getter: () async {
-        return shouldSyncAb();
-      },
-      setter: (bool v) async {
-        gFFI.abModel.setShouldAsync(v);
-      },
-      dismissOnClicked: true,
-      enabled: (!isOptFixed).obs,
-    );
+  // Both desktop and classic menus use the same permissions and setters.
+  List<_BookSetting> _bookSettings() {
+    final model = gFFI.abModel;
+    return [
+      if (model.legacyMode.value)
+        (
+          icon: Icons.sort_by_alpha_rounded,
+          key: 'Sort tags',
+          russianLabel: 'Сортировка меток',
+          checked: shouldSortTags(),
+          onChanged: isOptionFixed(sortAbTagsOption)
+              ? null
+              : (bool v) {
+                  bind.mainSetLocalOption(
+                      key: sortAbTagsOption, value: v ? 'Y' : defaultOptionNo);
+                  model.sortTags.value = v;
+                },
+        ),
+      if (model.current.canWrite())
+        (
+          icon: Icons.sync_rounded,
+          key: 'Sync with recent sessions',
+          russianLabel: 'Синхронизация сеансов',
+          checked: shouldSyncAb(),
+          onChanged: isOptionFixed(syncAbOption) ? null : model.setShouldAsync,
+        ),
+      (
+        icon: Icons.filter_alt_outlined,
+        key: 'Filter by intersection',
+        russianLabel: 'Фильтр по пересечению',
+        checked: filterAbTagByIntersection(),
+        onChanged: isOptionFixed(filterAbTagOption)
+            ? null
+            : (bool v) {
+                bind.mainSetLocalOption(
+                    key: filterAbTagOption, value: v ? 'Y' : defaultOptionNo);
+                model.filterByIntersection.value = v;
+              },
+      ),
+    ];
   }
 
-  @protected
-  MenuEntryBase<String> sortMenuItem() {
-    final isOptFixed = isOptionFixed(sortAbTagsOption);
-    return MenuEntrySwitch<String>(
-      switchType: SwitchType.scheckbox,
-      text: translate('Sort tags'),
-      getter: () async {
-        return shouldSortTags();
-      },
-      setter: (bool v) async {
-        bind.mainSetLocalOption(
-            key: sortAbTagsOption, value: v ? 'Y' : defaultOptionNo);
-        gFFI.abModel.sortTags.value = v;
-      },
-      dismissOnClicked: true,
-      enabled: (!isOptFixed).obs,
-    );
+  Future<void> _openWebConsole() async {
+    final url = await bind.mainGetApiServer();
+    if (await canLaunchUrlString(url)) {
+      await launchUrlString(url);
+    }
   }
 
-  @protected
-  MenuEntryBase<String> filterMenuItem() {
-    final isOptFixed = isOptionFixed(filterAbTagOption);
-    return MenuEntrySwitch<String>(
-      switchType: SwitchType.scheckbox,
-      text: translate('Filter by intersection'),
-      getter: () async {
-        return filterAbTagByIntersection();
-      },
-      setter: (bool v) async {
-        bind.mainSetLocalOption(
-            key: filterAbTagOption, value: v ? 'Y' : defaultOptionNo);
-        gFFI.abModel.filterByIntersection.value = v;
-      },
-      dismissOnClicked: true,
-      enabled: (!isOptFixed).obs,
-    );
+  List<BookMenuItem> _motrixMenuItems() {
+    final model = gFFI.abModel;
+    final view = peerCardTypeFor(PeerTabIndex.ab);
+    final hidden = hideAbTagsPanel.value;
+    final settings = _bookSettings();
+    String caption(String key, String ru) => motrixText(translate(key), ru);
+
+    return [
+      BookMenuItem(Icons.sort_rounded, translate('Sort by'),
+          options: motrixSortOptions()),
+      BookMenuItem(view.icon, caption('Change view', 'Вид карточек'),
+          options: motrixViewOptions(PeerTabIndex.ab)),
+      if (gFFI.peerTabModel.currentTabCachedPeers.isNotEmpty)
+        BookMenuItem(
+          Icons.checklist_rounded,
+          caption('Select', 'Выбрать устройства'),
+          dividerBefore: true,
+          onTap: () => gFFI.peerTabModel.setMultiSelectionMode(true),
+        ),
+      if (!isOptionFixed(kOptionHideAbTagsPanel))
+        BookMenuItem(
+          hidden ? Icons.visibility_outlined : Icons.visibility_off_outlined,
+          caption('Toggle Tags', hidden ? 'Показать метки' : 'Скрыть метки'),
+          onTap: toggleAbTagsPanel,
+        ),
+      BookMenuItem(
+        Icons.label_off_outlined,
+        caption('Unselect all tags', 'Снять выделение меток'),
+        onTap: model.unsetSelectedTags,
+      ),
+      for (final setting in settings)
+        BookMenuItem(
+          setting.icon,
+          caption(setting.key, setting.russianLabel),
+          checked: setting.checked,
+          dividerBefore: setting == settings.first,
+          onTap: setting.onChanged == null
+              ? null
+              : () => setting.onChanged!(!setting.checked),
+        ),
+      BookMenuItem(
+        Icons.dns_outlined,
+        caption('Server', 'Серверы'),
+        dividerBefore: true,
+        onTap: showTagServersDialog,
+      ),
+      if (!model.legacyMode.value && model.current.canWrite())
+        BookMenuItem(
+          Icons.open_in_new_rounded,
+          caption('ab_web_console_tip', 'Открыть веб-консоль'),
+          onTap: _openWebConsole,
+        ),
+    ];
   }
 
-  void _showMenu(RelativeRect pos, {bool hasToolbar = false}) {
+  void _showMenu(RelativeRect pos) {
     final canWrite = gFFI.abModel.current.canWrite();
     final items = [
-      if (hasToolbar) ...[
-        MenuEntrySubRadios<String>(
-          text: translate('Sort by'),
-          optionsGetter: () => [
-            for (final sort in PeerSortType.values)
-              MenuEntryRadioOption(
-                  text: translate(sort), value: sort, dismissOnClicked: true),
-          ],
-          curOptionGetter: () async => peerSort.value,
-          optionSetter: (_, value) => setPeerSort(value),
-        ),
-        MenuEntrySubRadios<String>(
-          text: translate('Change view'),
-          optionsGetter: () => [
-            for (final type in PeerUiType.values)
-              MenuEntryRadioOption(
-                  text: type.label, value: type.name, dismissOnClicked: true),
-          ],
-          curOptionGetter: () async => peerCardTypeFor(PeerTabIndex.ab).name,
-          optionSetter: (_, value) =>
-              setPeerCardType(PeerUiType.values.byName(value)),
-          enabled: (!isOptionFixed(kOptionPeerCardUiType)).obs,
-        ),
-        if (gFFI.peerTabModel.currentTabCachedPeers.isNotEmpty)
-          getEntry(translate('Select'),
-              () => gFFI.peerTabModel.setMultiSelectionMode(true)),
-        if (!isOptionFixed(kOptionHideAbTagsPanel))
-          getEntry(translate('Toggle Tags'), toggleAbTagsPanel),
-        MenuEntryDivider<String>(),
-      ] else if (canWrite) ...[
+      if (canWrite) ...[
         getEntry(translate("Add ID"), addIdToCurrentAb),
         getEntry(translate("Add Tag"), abAddTag),
       ],
       getEntry(translate("Unselect all tags"), gFFI.abModel.unsetSelectedTags),
-      if (gFFI.abModel.legacyMode.value)
-        sortMenuItem(), // It's already sorted after pulling down
-      if (canWrite) syncMenuItem(),
-      filterMenuItem(),
-      getEntry(translate("Server"), () => showTagServersDialog()),
-      if (!gFFI.abModel.legacyMode.value && canWrite)
+      for (final setting in _bookSettings())
+        MenuEntrySwitchSync<String>(
+          switchType: SwitchType.scheckbox,
+          text: translate(setting.key),
+          currentValue: setting.checked,
+          setter: (value) async => setting.onChanged?.call(value),
+          dismissOnClicked: true,
+          enabled: (setting.onChanged != null).obs,
+        ),
+      getEntry(translate("Server"), showTagServersDialog),
+      if (!gFFI.abModel.legacyMode.value && canWrite) ...[
         MenuEntryDivider<String>(),
-      if (!gFFI.abModel.legacyMode.value && canWrite)
-        getEntry(translate("ab_web_console_tip"), () async {
-          final url = await bind.mainGetApiServer();
-          if (await canLaunchUrlString(url)) {
-            launchUrlString(url);
-          }
-        }),
+        getEntry(translate("ab_web_console_tip"), _openWebConsole),
+      ],
     ];
 
     mod_menu.showMenu(

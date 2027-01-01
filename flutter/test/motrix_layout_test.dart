@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_hbb/common/widgets/peer_card.dart';
 import 'package:flutter_hbb/common/widgets/peers_view.dart';
 import 'package:flutter_hbb/desktop/widgets/motrix_activity_calendar.dart';
 import 'package:flutter_hbb/desktop/widgets/motrix_page_header.dart';
@@ -6,24 +7,31 @@ import 'package:flutter_hbb/models/peer_model.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  test('device columns use the full book and never exceed four', () {
+  test('large cards use the full book and never exceed four columns', () {
     final short = Peer.fromJson({'id': '123456789', 'alias': 'Office'});
     final long =
         Peer.fromJson({'id': '987654321', 'alias': 'Северный склад 17@ad'});
     int columns(double width, {bool mixed = true, double scale = 1}) =>
-        motrixPeerColumns(
-          book: [short, if (mixed) long],
-          largeTiles: false,
+        motrixTileLayout(
+          type: PeerUiType.grid,
+          source: [short, if (mixed) long],
           width: width,
-          gap: 12,
           scale: scale,
-        );
+        ).columns;
     expect(columns(1018), 3);
-    expect(columns(1018, mixed: false), 4);
-    expect(columns(1202), 4);
+    expect(columns(1202, mixed: false), 4);
+    expect(columns(1202), 3);
     expect(columns(1202, scale: 1.5), 2);
     expect(columns(1850), 4);
     expect(columns(250), 1);
+    final list = motrixTileLayout(
+      type: PeerUiType.list,
+      source: [short, long],
+      width: 1202,
+      scale: 1,
+    );
+    expect(list.width, 1202);
+    expect(list.columns, 1);
   });
 
   testWidgets('the count does not move quick connect as results load',

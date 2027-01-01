@@ -11,6 +11,7 @@ import 'package:visibility_detector/visibility_detector.dart';
 
 void main() {
   Widget tile({
+    PeerUiType type = PeerUiType.tile,
     String alias = 'Касса 02',
     String details = 'POS-02',
     bool online = true,
@@ -39,9 +40,11 @@ void main() {
             child: SizedBox(
               width: width,
               child: MotrixPeerTileGrid(
+                type: type,
                 source: [peer],
                 itemCount: 1,
                 itemBuilder: (_, __) => MotrixPeerTile(
+                  type: type,
                   onConnect: selected ? null : onConnect,
                   onSelect: onSelect ?? () {},
                   peer: peer,
@@ -63,7 +66,7 @@ void main() {
     );
   }
 
-  test('address book, discovered devices and groups share the compact view',
+  test('address book, discovered devices and groups default to compact tiles',
       () {
     for (final tab in [PeerTabIndex.ab, PeerTabIndex.lan, PeerTabIndex.group]) {
       expect(motrixTileTab(tab), isTrue);
@@ -82,6 +85,107 @@ void main() {
       expect(
           layout.width * count + layout.gap * (count - 1), closeTo(width, .01));
       expect(layout.minHeight, 42);
+    }
+  });
+
+  for (final type in PeerUiType.values) {
+    testWidgets(
+        '${type.name} keeps full names, key, status, tags and selection',
+        (t) async {
+      const name = 'Соколова-Васильева Александра Константиновна';
+      for (final dark in [true, false]) {
+        await t.pumpWidget(tile(
+          type: type,
+          width: 256,
+          scale: 1.5,
+          alias: name,
+          dark: dark,
+          selected: true,
+          shared: true,
+          tags: const SizedBox(width: 42, child: Text('+2')),
+        ));
+        await t.pumpAndSettle();
+        final title = t.renderObject<RenderParagraph>(find.text(name));
+        expect(title.maxLines, isNull);
+        expect(title.didExceedMaxLines, isFalse);
+        expect(t.getBottomLeft(find.text(name)).dy,
+            lessThan(t.getTopLeft(find.text('POS-02')).dy));
+        expect(find.byTooltip('В сети'), findsOneWidget);
+        expect(find.byIcon(Icons.key_rounded), findsOneWidget);
+        expect(find.byIcon(Icons.check_box), findsOneWidget);
+        expect(find.text('+2'), findsOneWidget);
+        expect(find.textContaining('hidden'), findsNothing);
+        if (type != PeerUiType.tile) {
+          expect(find.text('123 456 789'), findsOneWidget);
+        }
+        expect(t.takeException(), isNull);
+      }
+    });
+  }
+
+  testWidgets('view changes retain Motrix colours, device identity and actions',
+      (t) async {
+    Color? firstFill;
+    Color? firstBadge;
+    int menus = 0;
+    int connections = 0;
+    final sizes = <PeerUiType, Size>{};
+    for (final type in PeerUiType.values) {
+      await t.pumpWidget(tile(
+        type: type,
+        width: 760,
+        onMenu: (_) => menus++,
+        onConnect: () => connections++,
+      ));
+      await t.pumpAndSettle();
+      final card = find.byType(MotrixPeerTile);
+      final surface = t
+          .widget<AnimatedContainer>(find
+              .descendant(of: card, matching: find.byType(AnimatedContainer))
+              .first)
+          .decoration as BoxDecoration;
+      final badge = t
+          .widgetList<DecoratedBox>(
+              find.descendant(of: card, matching: find.byType(DecoratedBox)))
+          .map((w) => w.decoration)
+          .whereType<BoxDecoration>()
+          .firstWhere((d) => d.shape == BoxShape.circle);
+      expect(surface.color, firstFill ??= surface.color);
+      expect(badge.color, firstBadge ??= badge.color);
+      sizes[type] = t.getSize(card);
+      expect(find.byIcon(Icons.check_circle_rounded), findsOneWidget);
+      await t.tap(find.byType(MotrixPeerMenuButton));
+      await t.pumpAndSettle();
+      if (type == PeerUiType.list) {
+        expect(t.getCenter(find.text('Касса 02')).dy,
+            closeTo(t.getCenter(find.text('POS-02')).dy, 1));
+        expect(t.getCenter(find.text('123 456 789')).dx,
+            greaterThan(t.getCenter(find.text('POS-02')).dx));
+      }
+    }
+    expect(menus, 3);
+    expect(connections, 0);
+    expect(sizes[PeerUiType.list]!.width, 760);
+    expect(sizes[PeerUiType.grid]!.height,
+        greaterThan(sizes[PeerUiType.tile]!.height));
+    expect(sizes[PeerUiType.grid]!.height, lessThan(100));
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('a device without an alias keeps tags beside its host',
+      (t) async {
+    for (final type in PeerUiType.values) {
+      await t.pumpWidget(tile(
+        type: type,
+        width: 340,
+        alias: '',
+        tags: const SizedBox(width: 26, child: Text('+2')),
+      ));
+      expect(find.text('123 456 789'), findsOneWidget);
+      expect(t.getCenter(find.text('POS-02')).dy,
+          closeTo(t.getCenter(find.text('+2')).dy, 1));
+      expect(t.getRect(find.text('POS-02')).right,
+          lessThanOrEqualTo(t.getRect(find.text('+2')).left));
     }
   });
 

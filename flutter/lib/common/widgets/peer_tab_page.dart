@@ -9,6 +9,7 @@ import 'package:flutter_hbb/common/widgets/peers_view.dart';
 import 'package:flutter_hbb/common/widgets/peer_card.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/widgets/popup_menu.dart';
+import 'package:flutter_hbb/desktop/widgets/motrix_book_menu.dart';
 import 'package:flutter_hbb/desktop/widgets/motrix_page_header.dart';
 import 'package:flutter_hbb/desktop/widgets/material_mod_popup_menu.dart'
     as mod_menu;
@@ -875,6 +876,15 @@ class PeerViewDropdown extends StatelessWidget {
   Widget build(BuildContext context) {
     final tab =
         PeerTabIndex.values[Provider.of<PeerTabModel>(context).currentTab];
+    if (isMotrixShell) {
+      return Obx(() => MotrixBookMenuButton(
+            icon: peerCardTypeFor(tab).icon,
+            tooltip: translate('Change view'),
+            fillColor: homeFillColor(context),
+            enabled: !isOptionFixed(kOptionPeerCardUiType),
+            items: () => motrixViewOptions(tab),
+          ));
+    }
     final style = TextStyle(
         color: Theme.of(context).textTheme.titleLarge?.color,
         fontSize: MenuConfig.fontSize,
@@ -893,13 +903,7 @@ class PeerViewDropdown extends StatelessWidget {
                 child: SizedBox(
                   height: 36,
                   child: getRadio<PeerUiType>(
-                      isMotrixShell
-                          ? Row(mainAxisSize: MainAxisSize.min, children: [
-                              icon,
-                              const SizedBox(width: 10),
-                              Text(label, style: style),
-                            ])
-                          : Tooltip(message: label, child: icon),
+                      Tooltip(message: label, child: icon),
                       e,
                       peerCardTypeFor(tab),
                       dense: true,
@@ -942,6 +946,14 @@ class PeerSortDropdown extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (isMotrixShell) {
+      return MotrixBookMenuButton(
+        icon: Icons.sort_rounded,
+        tooltip: translate('Sort by'),
+        fillColor: homeFillColor(context),
+        items: motrixSortOptions,
+      );
+    }
     final style = TextStyle(
         color: Theme.of(context).textTheme.titleLarge?.color,
         fontSize: MenuConfig.fontSize,

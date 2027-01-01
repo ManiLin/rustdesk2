@@ -184,6 +184,62 @@ void main() {
     expect(t.takeException(), isNull);
   });
 
+  testWidgets(
+      'book toolbar exposes four actions and keeps narrow search usable',
+      (t) async {
+    final events = <String>[];
+    BookAction action(String label) =>
+        (label: label, onPressed: () => events.add(label));
+    Widget toolbar({bool writable = true, bool refreshing = false}) {
+      return frame(
+        MotrixBookToolbar(
+          fillColor: fill,
+          search: MotrixBookSearch(
+            query: '',
+            hint: 'Поиск в книге',
+            closeLabel: 'Закрыть',
+            onChanged: events.add,
+          ),
+          refresh: action('Обновить'),
+          refreshing: refreshing,
+          addId: writable ? action('Добавить ID') : null,
+          addTag: writable ? action('Добавить ключевое слово') : null,
+        ),
+        width: 210,
+      );
+    }
+
+    await t.pumpWidget(toolbar());
+    expect(t.widgetList<Icon>(find.byType(Icon)).map((icon) => icon.icon), [
+      Icons.search_rounded,
+      Icons.refresh_rounded,
+      Icons.add_to_queue_rounded,
+      Icons.new_label_outlined,
+    ]);
+    await t.tap(find.byTooltip('Поиск в книге (Ctrl+F)'));
+    await t.pumpAndSettle();
+    await t.enterText(find.byType(TextField), 'Касса');
+    for (final label in [
+      'Обновить',
+      'Добавить ID',
+      'Добавить ключевое слово'
+    ]) {
+      await t.tap(find.byTooltip(label));
+    }
+    expect(events,
+        ['Касса', 'Обновить', 'Добавить ID', 'Добавить ключевое слово']);
+    expect(t.takeException(), isNull);
+
+    await t.pumpWidget(toolbar(writable: false, refreshing: true));
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    await t.tap(find.byType(CircularProgressIndicator));
+    expect(events, hasLength(4));
+    await t.pumpWidget(toolbar(writable: false));
+    expect(find.byType(IconButton), findsNWidgets(2));
+    expect(find.byIcon(Icons.search_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.refresh_rounded), findsOneWidget);
+  });
+
   testWidgets('Ctrl+F, separate queries, Escape and external filter reset',
       (t) async {
     final queries = ['', ''];

@@ -9,7 +9,6 @@ import 'package:flutter_hbb/common/widgets/peers_view.dart';
 import 'package:flutter_hbb/common/widgets/peer_card.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/widgets/popup_menu.dart';
-import 'package:flutter_hbb/desktop/widgets/motrix_address_book.dart';
 import 'package:flutter_hbb/desktop/widgets/motrix_page_header.dart';
 import 'package:flutter_hbb/desktop/widgets/material_mod_popup_menu.dart'
     as mod_menu;
@@ -78,10 +77,7 @@ class _PeerTabPageState extends State<PeerTabPage>
       menuPadding: _menuPadding(),
     )),
     _TabEntry(
-        AddressBook(
-          menuPadding: _menuPadding(),
-          tools: _buildBookTools,
-        ),
+        AddressBook(menuPadding: _menuPadding()),
         ({dynamic hint}) => gFFI.abModel.pullAb(
             force: hint == null ? ForcePullAb.listAndCurrent : null,
             quiet: false)),
@@ -241,43 +237,6 @@ class _PeerTabPageState extends State<PeerTabPage>
           ]);
         }),
       ],
-    );
-  }
-
-  Widget _buildBookTools(BuildContext context) {
-    final theme = Theme.of(context);
-    return Theme(
-      data: theme.copyWith(
-        hoverColor: Colors.transparent,
-        extensions: [
-          MyTheme.color(context).copyWith(
-              border: Colors.transparent, highlight: Colors.transparent),
-          MyTheme.tabbar(context),
-        ],
-      ),
-      child: Container(
-        decoration: BoxDecoration(
-          color: homeFillColor(context),
-          borderRadius: BorderRadius.circular(20),
-        ),
-        padding: const EdgeInsets.symmetric(horizontal: 3),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          Flexible(
-            child: Obx(() {
-              final book = gFFI.abModel.current;
-              return MotrixBookSearch(
-                key: ObjectKey(book),
-                query: book.searchQuery.value,
-                hint: motrixText('Search this book', 'Поиск в книге'),
-                closeLabel: translate('Close'),
-                onChanged: (value) => book.searchQuery.value = value,
-              );
-            }),
-          ),
-          const PeerSortDropdown(),
-          const PeerViewDropdown(),
-        ]),
-      ),
     );
   }
 
@@ -909,14 +868,9 @@ class _PeerSearchBarState extends State<PeerSearchBar> {
   }
 }
 
-class PeerViewDropdown extends StatefulWidget {
+class PeerViewDropdown extends StatelessWidget {
   const PeerViewDropdown({super.key});
 
-  @override
-  State<PeerViewDropdown> createState() => _PeerViewDropdownState();
-}
-
-class _PeerViewDropdownState extends State<PeerViewDropdown> {
   @override
   Widget build(BuildContext context) {
     final tab =
@@ -931,18 +885,8 @@ class _PeerViewDropdownState extends State<PeerViewDropdown> {
         enabled: false,
         child: Text(translate("Change view"), style: style)));
     for (var e in PeerUiType.values) {
-      final label = translate(switch (e) {
-        PeerUiType.grid => 'Big tiles',
-        PeerUiType.tile => 'Small tiles',
-        PeerUiType.list => 'List',
-      });
-      final icon = Icon(
-          switch (e) {
-            PeerUiType.grid => Icons.grid_view_rounded,
-            PeerUiType.tile => Icons.view_agenda_rounded,
-            PeerUiType.list => Icons.view_list_rounded,
-          },
-          size: 18);
+      final label = e.label;
+      final icon = Icon(e.icon, size: 18);
       items.add(PopupMenuItem(
           height: 36,
           child: Obx(() => Center(
@@ -963,13 +907,9 @@ class _PeerViewDropdownState extends State<PeerViewDropdown> {
                           ? null
                           : (PeerUiType? v) async {
                               if (v != null) {
-                                peerCardUiType.value = v;
-                                setState(() {});
-                                await bind.setLocalFlutterOption(
-                                  k: kOptionPeerCardUiType,
-                                  v: v.index.toString(),
-                                );
-                                if (Navigator.canPop(context)) {
+                                await setPeerCardType(v);
+                                if (context.mounted &&
+                                    Navigator.canPop(context)) {
                                   Navigator.pop(context);
                                 }
                               }
@@ -982,14 +922,7 @@ class _PeerViewDropdownState extends State<PeerViewDropdown> {
     return _hoverAction(
         context: context,
         toolTip: translate('Change view'),
-        child: Icon(
-          peerCardTypeFor(tab) == PeerUiType.grid
-              ? Icons.grid_view_rounded
-              : peerCardTypeFor(tab) == PeerUiType.list
-                  ? Icons.view_list_rounded
-                  : Icons.view_agenda_rounded,
-          size: 18,
-        ),
+        child: Obx(() => Icon(peerCardTypeFor(tab).icon, size: 18)),
         onTapDown: (details) {
           final x = details.globalPosition.dx;
           final y = details.globalPosition.dy;
@@ -1028,11 +961,7 @@ class PeerSortDropdown extends StatelessWidget {
                       Text(translate(e), style: style), e, peerSort.value,
                       dense: true, (String? v) async {
                     if (v != null) {
-                      peerSort.value = v;
-                      await bind.setLocalFlutterOption(
-                        k: kOptionPeerSorting,
-                        v: peerSort.value,
-                      );
+                      await setPeerSort(v);
                     }
                   }),
                 ),

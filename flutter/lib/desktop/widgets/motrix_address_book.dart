@@ -5,6 +5,60 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 typedef BookTab = ({String name, String label, int? count});
+typedef BookAction = ({String label, VoidCallback onPressed});
+
+class MotrixBookToolbar extends StatelessWidget {
+  final Color fillColor;
+  final MotrixBookSearch search;
+  final BookAction refresh;
+  final bool refreshing;
+  final BookAction? addId;
+  final BookAction? addTag;
+
+  const MotrixBookToolbar({
+    super.key,
+    required this.fillColor,
+    required this.search,
+    required this.refresh,
+    required this.refreshing,
+    this.addId,
+    this.addTag,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 1),
+      decoration: BoxDecoration(
+        color: fillColor,
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Flexible(child: search),
+        _bookButton(Icons.refresh_rounded, refresh, busy: refreshing),
+        if (addId case final action?)
+          _bookButton(Icons.add_to_queue_rounded, action),
+        if (addTag case final action?)
+          _bookButton(Icons.new_label_outlined, action),
+      ]),
+    );
+  }
+}
+
+Widget _bookButton(IconData icon, BookAction action, {bool busy = false}) {
+  return SizedBox.square(
+    dimension: 34,
+    child: IconButton(
+      padding: EdgeInsets.zero,
+      icon: busy
+          ? const SizedBox.square(
+              dimension: 14, child: CircularProgressIndicator(strokeWidth: 1.6))
+          : Icon(icon, size: 18),
+      tooltip: action.label,
+      onPressed: busy ? null : action.onPressed,
+    ),
+  );
+}
 
 class MotrixBookSearch extends StatefulWidget {
   final String query;
@@ -79,12 +133,9 @@ class _MotrixBookSearchState extends State<MotrixBookSearch> {
   @override
   Widget build(BuildContext context) {
     if (!_expanded) {
-      return IconButton(
-        constraints: const BoxConstraints.tightFor(width: 34, height: 34),
-        padding: EdgeInsets.zero,
-        icon: const Icon(Icons.search_rounded, size: 18),
-        tooltip: '${widget.hint} (Ctrl+F)',
-        onPressed: _open,
+      return _bookButton(
+        Icons.search_rounded,
+        (label: '${widget.hint} (Ctrl+F)', onPressed: _open),
       );
     }
     return CallbackShortcuts(

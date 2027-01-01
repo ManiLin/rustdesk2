@@ -40,8 +40,7 @@ Future<void> toggleAbTagsPanel() async {
 
 class AddressBook extends StatefulWidget {
   final EdgeInsets? menuPadding;
-  final WidgetBuilder? tools;
-  const AddressBook({Key? key, this.menuPadding, this.tools}) : super(key: key);
+  const AddressBook({Key? key, this.menuPadding}) : super(key: key);
 
   @override
   State<StatefulWidget> createState() {
@@ -145,7 +144,7 @@ class _AddressBookState extends State<AddressBook> {
         if (!selecting)
           LayoutBuilder(builder: (context, constraints) {
             final tools = Row(mainAxisSize: MainAxisSize.min, children: [
-              if (widget.tools != null) Flexible(child: widget.tools!(context)),
+              Flexible(child: Obx(_buildBookTools)),
               Builder(
                   builder: (context) => IconButton(
                         icon: const Icon(Icons.more_vert, size: 18),
@@ -159,21 +158,27 @@ class _AddressBookState extends State<AddressBook> {
                           final overlay = Overlay.of(context)
                               .context
                               .findRenderObject() as RenderBox;
-                          _showMenu(RelativeRect.fromRect(
-                            button.localToGlobal(Offset.zero,
-                                    ancestor: overlay) &
-                                button.size,
-                            Offset.zero & overlay.size,
-                          ));
+                          _showMenu(
+                            RelativeRect.fromRect(
+                              button.localToGlobal(Offset.zero,
+                                      ancestor: overlay) &
+                                  button.size,
+                              Offset.zero & overlay.size,
+                            ),
+                            hasToolbar: true,
+                          );
                         },
                       )),
             ]);
+            if (legacy) {
+              return Align(alignment: Alignment.centerRight, child: tools);
+            }
             final books = Row(children: [
               Flexible(child: Obx(_buildBookTabs)),
               const SizedBox(width: 8),
               _buildAbPermission(),
             ]);
-            if (constraints.maxWidth < 480 && !legacy) {
+            if (constraints.maxWidth < 480) {
               return Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -187,8 +192,8 @@ class _AddressBookState extends State<AddressBook> {
               const SizedBox(width: 6),
               ConstrainedBox(
                 // Leave room for a book name, both arrows and permission icons.
-                constraints: BoxConstraints(
-                    maxWidth: constraints.maxWidth - (legacy ? 0 : 220)),
+                constraints:
+                    BoxConstraints(maxWidth: constraints.maxWidth - 220),
                 child: tools,
               ),
             ]);
@@ -201,6 +206,34 @@ class _AddressBookState extends State<AddressBook> {
         const SizedBox(height: 14),
         _buildPeersViews(),
       ],
+    );
+  }
+
+  Widget _buildBookTools() {
+    final model = gFFI.abModel;
+    final book = model.current;
+    final canWrite = book.canWrite();
+    return MotrixBookToolbar(
+      fillColor: homeFillColor(context),
+      search: MotrixBookSearch(
+        key: ObjectKey(book),
+        query: book.searchQuery.value,
+        hint: motrixText('Search this book', 'Поиск в книге'),
+        closeLabel: translate('Close'),
+        onChanged: (value) => book.searchQuery.value = value,
+      ),
+      refreshing: model.currentAbLoading.value,
+      refresh: (
+        label: translate('Refresh'),
+        onPressed: () =>
+            model.pullAb(force: ForcePullAb.listAndCurrent, quiet: false),
+      ),
+      addId: canWrite
+          ? (label: translate('Add ID'), onPressed: addIdToCurrentAb)
+          : null,
+      addTag: canWrite
+          ? (label: translate('Add Tag'), onPressed: abAddTag)
+          : null,
     );
   }
 
@@ -631,22 +664,42 @@ class _AddressBookState extends State<AddressBook> {
     );
   }
 
-  void _showMenu(RelativeRect pos) {
+  void _showMenu(RelativeRect pos, {bool hasToolbar = false}) {
     final canWrite = gFFI.abModel.current.canWrite();
     final items = [
-      if (isMotrixShell) ...[
-        getEntry(translate('Refresh'), () {
-          gFFI.abModel.pullAb(force: ForcePullAb.listAndCurrent, quiet: false);
-        }),
+      if (hasToolbar) ...[
+        MenuEntrySubRadios<String>(
+          text: translate('Sort by'),
+          optionsGetter: () => [
+            for (final sort in PeerSortType.values)
+              MenuEntryRadioOption(
+                  text: translate(sort), value: sort, dismissOnClicked: true),
+          ],
+          curOptionGetter: () async => peerSort.value,
+          optionSetter: (_, value) => setPeerSort(value),
+        ),
+        MenuEntrySubRadios<String>(
+          text: translate('Change view'),
+          optionsGetter: () => [
+            for (final type in PeerUiType.values)
+              MenuEntryRadioOption(
+                  text: type.label, value: type.name, dismissOnClicked: true),
+          ],
+          curOptionGetter: () async => peerCardTypeFor(PeerTabIndex.ab).name,
+          optionSetter: (_, value) =>
+              setPeerCardType(PeerUiType.values.byName(value)),
+          enabled: (!isOptionFixed(kOptionPeerCardUiType)).obs,
+        ),
         if (gFFI.peerTabModel.currentTabCachedPeers.isNotEmpty)
           getEntry(translate('Select'),
               () => gFFI.peerTabModel.setMultiSelectionMode(true)),
         if (!isOptionFixed(kOptionHideAbTagsPanel))
           getEntry(translate('Toggle Tags'), toggleAbTagsPanel),
         MenuEntryDivider<String>(),
+      ] else if (canWrite) ...[
+        getEntry(translate("Add ID"), addIdToCurrentAb),
+        getEntry(translate("Add Tag"), abAddTag),
       ],
-      if (canWrite) getEntry(translate("Add ID"), addIdToCurrentAb),
-      if (canWrite) getEntry(translate("Add Tag"), abAddTag),
       getEntry(translate("Unselect all tags"), gFFI.abModel.unsetSelectedTags),
       if (gFFI.abModel.legacyMode.value)
         sortMenuItem(), // It's already sorted after pulling down

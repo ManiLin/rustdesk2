@@ -156,6 +156,11 @@ final peerSearchText = "".obs;
 // Resolve the default before listeners attach, even if the sort menu is hidden.
 final peerSort = _loadPeerSort().obs;
 
+Future<void> setPeerSort(String value) async {
+  peerSort.value = value;
+  await bind.setLocalFlutterOption(k: kOptionPeerSorting, v: value);
+}
+
 String _loadPeerSort() {
   final saved = bind.getLocalFlutterOption(k: kOptionPeerSorting);
   if (PeerSortType.values.contains(saved)) return saved;

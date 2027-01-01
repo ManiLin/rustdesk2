@@ -22,10 +22,27 @@ import 'dart:math' as math;
 typedef PopupMenuEntryBuilder = Future<List<mod_menu.PopupMenuEntry<String>>>
     Function(BuildContext);
 
-enum PeerUiType { grid, tile, list }
+enum PeerUiType {
+  grid('Big tiles', Icons.grid_view_rounded),
+  tile('Small tiles', Icons.view_agenda_rounded),
+  list('List', Icons.view_list_rounded);
+
+  const PeerUiType(this._label, this.icon);
+  final String _label;
+  final IconData icon;
+
+  String get label => translate(_label);
+}
 
 // An explicit view preference applies to every tab. Only the default differs.
 final peerCardUiType = Rxn<PeerUiType>();
+
+Future<void> setPeerCardType(PeerUiType type) async {
+  if (isOptionFixed(kOptionPeerCardUiType)) return;
+  peerCardUiType.value = type;
+  await bind.setLocalFlutterOption(
+      k: kOptionPeerCardUiType, v: type.index.toString());
+}
 
 bool motrixTileTab(PeerTabIndex tab) =>
     tab == PeerTabIndex.ab ||
